@@ -1,0 +1,25 @@
+# /etc/systemd/system/qssr.service
+# NOT VERIFIED: not yet run on the target server. Exit code 75 (restart from the dashboard) triggers a
+# restart; "Stop backend" exits with 0 and stays stopped.
+[Unit]
+Description=Quantum Shield Secure Room
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=qssr
+WorkingDirectory=/opt/qssr
+ExecStart=/usr/bin/node dist-server/server/index.js
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Memory-only state should not reach the disk through core dumps or swap
+LimitCORE=0
+MemorySwapMax=0
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,43 @@
+@import 'tailwindcss';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+
+@theme {
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --color-ink: #071021;
+  --color-panel: #0d1829;
+  --color-raised: #142238;
+  --color-line: #22334d;
+  --color-fg: #e9eff8;
+  --color-dim: #9badc6;
+  --color-cyan: #38c6e0;
+  --color-blue: #2f74e0;
+  --color-live: #4cc38a;
+  --color-demo: #f2b33d;
+  --color-danger: #f47272;
+}
+
+@layer base {
+  html { background: var(--color-ink); color: var(--color-fg); color-scheme: dark; }
+  body { min-height: 100dvh; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  button, [role='button'], select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  h1, h2, h3 { text-wrap: balance; }
+  :focus-visible { outline: 2px solid var(--color-cyan); outline-offset: 2px; }
+  ::selection { background: #1d5a75; }
+}
+
+@keyframes drain { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 100; } }
+@keyframes fade-out { 0%, 70% { opacity: 1; } 95%, 100% { opacity: 0.12; } }
+@keyframes blink { 50% { opacity: 0.25; } }
+.lifecycle-ring { animation: drain 14s linear infinite; }
+.lifecycle-dots { animation: fade-out 14s linear infinite; }
+.typing-dot { animation: blink 1.1s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .lifecycle-ring { animation: none; stroke-dashoffset: 28; }
+  .lifecycle-dots, .typing-dot { animation: none; }
+}

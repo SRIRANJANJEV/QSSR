@@ -1,0 +1,76 @@
+# QSSR Project Architecture
+
+Quantum Shield Secure Room, team HELL FIRE. This describes the code in `QSSR_Demo/`.
+
+## Overview
+
+```mermaid
+flowchart LR
+  A["User A browser<br/>React, encrypts"] <-->|"HTTP and WebSocket<br/>(HTTPS and WSS when deployed)"| S
+  B["User B browser<br/>React, decrypts"] <--> S
+  subgraph S["QSSR backend, one Node.js process"]
+    P["Public listener :3001<br/>Express, Socket.IO"] --> R["Room manager<br/>memory only"]
+    M["Admin listener 127.0.0.1:3002"] --> R
+  end
+  C["Control center"] -->|"same machine or SSH tunnel"| M
+```
+
+| Layer | Technology | Job |
+|---|---|---|
+| Client | React, TypeScript, Vite, Tailwind CSS, Lucide | Screens, countdown, encryption and decryption |
+| Transport | Socket.IO over WebSocket, long polling as fallback | Live events in both directions |
+| Backend | Node.js, Express, Socket.IO, Zod | Validates, enforces limits, relays ciphertext |
+| State | JavaScript maps in memory | Rooms, members, deadlines. No database |
+| Control center | Separate page and separate loopback port | Operational metadata and administrative actions |
+| Edge (planned deployment) | Nginx, TLS, ufw | HTTPS and WSS on 443 |
+
+## One interface, two implementations
+
+The UI only calls `RoomService`. `LiveRoomService` uses the server and real cryptography; `DemoRoomService` simulates everything in the browser tab. The control center follows the same pattern with `LiveAdminService` and `DemoAdminService`. A fixed banner always shows which one is active.
+
+## Room lifecycle
+
+1. **Create.** The server generates an 80-bit random ID and a deadline. The creator joins at once.
+2. **Join.** Client sends name, room ID and a fresh public key, then waits. The server holds the request outside the room and asks the creator, who accepts or declines. Capacity check and insertion are one synchronous step at acceptance, so the limit cannot be exceeded. If the creator leaves for good, waiting and new people are refused.
+3. **Collaborate.** Each message is encrypted once, and its key is wrapped for each recipient. The server passes on each recipient's part and keeps nothing.
+4. **Expire.** A timer closes the room, and every access also checks the deadline. Clients count down using the server's clock.
+5. **Clear.** The room object, members and token hashes are dropped. Clients drop messages and overwrite the private key where JavaScript allows.
+
+For 10 minutes afterwards the server keeps a SHA-256 hash of the room ID, a masked reference, timing and size. This is how it can answer "expired" instead of "invalid".
+
+A lost connection can resume within 20 seconds using a random session token. Messages sent meanwhile are not stored and are lost.
+
+## Socket events
+
+| Client to server | Purpose |
+|---|---|
+| `room:create`, `room:join`, `room:resume` | Enter a room |
+| `join:decide` | Accept or decline a waiting person (creator only) |
+| `room:leave`, `room:end` | Leave; end for everyone (creator only) |
+| `msg:send` | Encrypted envelope |
+| `typing` | Typing indicator |
+
+Server to client: `join:request` and `join:withdrawn` (creator only), `join:result` (the waiting person), `participant:joined`, `participant:left`, `participant:presence`, `typing`, `msg:new`, `room:closed`.
+
+## Admin API (loopback listener only)
+
+`POST /api/admin/login`, `POST /logout`, `GET /snapshot`, `GET /logs`, `POST /action` (`end_room`, `restart`, `stop`, `reload`). Actions need the password again. "Reload" changes only non-secret limits.
+
+## Server sizing
+
+Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryption runs on the clients, so the server mainly forwards small text messages. This makes modest hardware plausible, but **it has not been benchmarked on that machine** and no capacity is guaranteed.
+
+## Status
+
+| Item | Status |
+|---|---|
+| User application, control center, demo mode | Implemented and verified |
+| Rooms, limits, expiry, admin API | Implemented and verified |
+| Creator approves each person | Implemented and verified |
+| End-to-end encryption, safety numbers | Implemented but not independently reviewed |
+| Participants and server figures in demo mode | Simulated in demo |
+| Deployment on Linux with Nginx, HTTPS, firewall | Not verified (templates provided) |
+| Capacity on the target hardware | Not verified |
+| Accounts, SSO, MFA, forward secrecy, post-quantum | Planned |
+
+"Verified" means covered by this repository's own automated tests.

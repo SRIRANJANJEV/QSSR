@@ -1,0 +1,224 @@
+/**
+ * Browser check of both modes. Needs `npm run build` first and Google Chrome (or set BROWSER_CHANNEL=msedge).
+ * Screenshots go to docs/screenshots. The live room really runs for 60 seconds, so this takes about 70 s.
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import { chromium } from 'playwright-core';
+import { hashPassword } from '../dist-server/server/password.js';
+
+const LIVE = 'http://localhost:3101', ADMIN = 'http://localhost:3102', DEMO = 'http://localhost:5199';
+const PASSWORD = randomBytes(12).toString('hex');
+const SHOTS = 'docs/screenshots';
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const env = { ...process.env, QSSR_ENV_FILE: 'tests/none.env' };
+const server = spawn(process.execPath, ['dist-server/server/supervisor.js'], { stdio: 'ignore', env: { ...env, PORT: '3101', ADMIN_PORT: '3102', HOST: '127.0.0.1', ADMIN_USERNAME: 'tester', ADMIN_PASSWORD_HASH: await hashPassword(PASSWORD) } });
+process.env.npm_lifecycle_event = 'demo';
+const { createServer } = await import('vite');
+const vite = await createServer({ server: { port: 5199, strictPort: true }, logLevel: 'error' });
+await vite.listen();
+const up = async (u) => { for (let i = 0; i < 60; i++) { try { if ((await fetch(u)).ok) return; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 200)); } throw new Error(`${u} did not start`); };
+await up(`${LIVE}/api/health`);
+
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+const problems = [], passed = [];
+const ok = (name) => { passed.push(name); console.log(`  ok  ${name}`); };
+async function page(opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 1.5, ...opts });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(15_000);
+  p.on('pageerror', (e) => problems.push(`${p.url()}: ${e.message}`));
+  p.on('console', (m) => { if (m.type() === 'error' && !/status of (401|404|503)/.test(m.text())) problems.push(`${p.url()}: ${m.text()}`); });
+  return p;
+}
+const shot = (p, name) => p.screenshot({ path: `${SHOTS}/${name}.png` });
+const noSideScroll = async (p, where) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where} scrolls sideways`);
+const text = (p, t) => p.getByText(t).filter({ visible: true }).first().waitFor();
+
+async function demoUser() {
+  const p = await page();
+  await p.clock.install();
+  await p.goto(DEMO);
+  await text(p, 'DEMO MODE: simulated data');
+  await shot(p, 'landing-demo');
+  await p.goto(`${DEMO}/security`);
+  await text(p, 'You are in demo mode');
+  await p.goto(`${DEMO}/join`);
+  for (const [id, title] of [['QS-0000-0000-0000-0000', 'Invalid room ID.'], ['QS-DEM0-EXP1-RED0-0002', 'Room expired.'], ['QS-DEM0-MAXX-R00M-0020', 'Room full.'], ['QS-DEM0-NETW-FA1T-0003', 'Connection failed.'], ['nonsense', 'Invalid room ID.']]) {
+    await p.getByLabel('Display name').fill('Presenter');
+    await p.getByLabel('Room ID', { exact: true }).fill(id);
+    await p.getByRole('button', { name: 'Join secure room' }).click();
+    await p.clock.runFor(600);
+    await p.getByRole('alert').getByText(title).waitFor();
+  }
+  ok('demo: all four join errors');
+  await p.getByRole('link', { name: /home/ }).click();
+  await p.getByRole('link', { name: 'CREATE SECURE ROOM' }).click();
+  assert.equal(await p.getByLabel('Room lifetime').inputValue(), '300');
+  assert.equal(await p.getByLabel('Maximum participants').inputValue(), '20');
+  await shot(p, 'create-room');
+  await p.getByLabel('Display name').fill('Security Manager 1');
+  await p.getByRole('button', { name: 'Create secure room' }).click();
+  await p.clock.runFor(400);
+  await text(p, 'Your room is open');
+  await shot(p, 'room-created-demo');
+  await p.getByRole('link', { name: 'Enter room' }).click();
+  await p.clock.runFor(6000);
+  await text(p, 'External Specialist 2 wants to join');
+  await shot(p, 'join-request-demo');
+  await p.getByRole('button', { name: 'Accept External Specialist 2' }).click();
+  await p.clock.runFor(42_000);
+  await text(p, '18 / 20');
+  await p.getByRole('textbox', { name: 'Message' }).fill('Good work. Next update in five minutes.');
+  await p.getByRole('textbox', { name: 'Message' }).press('Enter');
+  await text(p, 'Simulated, not encrypted');
+  await shot(p, 'room-demo');
+  ok('demo: create, 18 participants, simulated chat');
+  await p.clock.runFor(228_000);
+  await text(p, 'This room is about to close');
+  await p.waitForTimeout(500); // real time for the progress bar transition
+  await shot(p, 'room-expiring-demo');
+  await p.clock.runFor(30_000);
+  await text(p, 'This room has expired');
+  await shot(p, 'room-expired-demo');
+  ok('demo: countdown, expiring warning, expired screen');
+  await p.goto(`${DEMO}/join#QS-DEM0-SAFE-R00M-0001`);
+  await p.getByLabel('Display name').fill('Guest');
+  await p.getByRole('button', { name: 'Join secure room' }).click();
+  await p.clock.runFor(600);
+  await text(p, 'Waiting for the room creator');
+  await shot(p, 'join-waiting-demo');
+  await p.getByRole('button', { name: 'Stop waiting' }).click();
+  await p.getByRole('button', { name: 'Join secure room' }).click();
+  await p.clock.runFor(600);
+  await text(p, 'Waiting for the room creator');
+  await p.clock.runFor(3000);
+  await text(p, 'until this room expires');
+  ok('demo: guest waits, can stop waiting, enters when accepted');
+}
+
+async function demoAdmin() {
+  const p = await page();
+  await p.goto(`${DEMO}/admin.html?mode=demo`);
+  await text(p, 'every number on this dashboard is simulated');
+  await p.waitForTimeout(300);
+  await shot(p, 'admin-overview-demo');
+  for (const [name, expect] of [['Active rooms', 'Room IDs are masked'], ['System monitoring', 'Memory utilization'], ['Security monitoring', 'Rate-limit events'], ['Server logs', 'server_started'], ['Network status', 'Listeners'], ['Privacy architecture', 'cannot view plaintext'], ['Server settings', 'Stop backend']]) {
+    await p.getByRole('link', { name }).click();
+    await text(p, expect);
+    await shot(p, `admin-${name.toLowerCase().replaceAll(' ', '-')}-demo`);
+  }
+  await p.getByRole('link', { name: 'Active rooms' }).click();
+  await p.getByRole('button', { name: 'End room' }).first().click();
+  await p.getByRole('dialog').getByRole('button', { name: 'End room' }).click();
+  await p.getByRole('cell', { name: 'ended' }).waitFor();
+  ok('demo: all eight control center pages, simulated room termination');
+}
+
+async function live() {
+  const a = await page(), b = await page(), adm = await page();
+  await a.goto(LIVE);
+  await text(a, 'LIVE: connected to a QSSR server');
+  await shot(a, 'landing-live');
+  await a.goto(`${LIVE}/create`);
+  await a.getByLabel('Display name').fill('Sriranjan');
+  await a.getByLabel('Room lifetime').selectOption('60');
+  await a.getByRole('button', { name: 'Create secure room' }).click();
+  const id = await a.getByTestId('room-id').innerText();
+  const opened = Date.now();
+  await a.getByRole('link', { name: 'Enter room' }).click();
+  await b.goto(`${LIVE}/join#${id}`);
+  await b.getByLabel('Display name').fill('Saran');
+  await b.getByRole('button', { name: 'Join secure room' }).click();
+  await text(b, 'Waiting for the room creator');
+  await a.getByRole('button', { name: 'Decline Saran' }).click();
+  await b.getByRole('alert').getByText('Request declined.').waitFor();
+  await b.getByRole('button', { name: 'Join secure room' }).click();
+  await a.getByRole('button', { name: 'Accept Saran' }).click();
+  await b.waitForURL('**/room');
+  ok('live: declined, asked again, accepted');
+  await text(a, '2 / 20');
+  await a.getByRole('textbox', { name: 'Message' }).pressSequentially('Server FS-02 isolated.', { delay: 15 });
+  await text(b, 'Sriranjan is typing');
+  await a.getByRole('textbox', { name: 'Message' }).press('Enter');
+  await text(b, 'Server FS-02 isolated.');
+  await b.getByRole('textbox', { name: 'Message' }).fill('Confirmed. Starting the memory capture now.');
+  await b.getByRole('button', { name: 'Send' }).click();
+  await text(a, 'Starting the memory capture');
+  ok('live: create, join by invitation link, typing, encrypted chat both ways');
+  await a.getByRole('button', { name: /Saran/ }).click();
+  await b.getByRole('button', { name: /Sriranjan/ }).click();
+  assert.equal(await a.getByTestId('safety').innerText(), await b.getByTestId('safety').innerText());
+  await a.getByRole('button', { name: 'It matches' }).click();
+  await a.getByRole('button', { name: 'What the server saw' }).last().click();
+  await shot(a, 'room-live');
+  ok('live: safety numbers match in two browsers');
+
+  await adm.goto(ADMIN);
+  await adm.getByLabel('Username').fill('tester');
+  await adm.getByLabel('Password').fill('wrong');
+  await adm.getByRole('button', { name: 'Sign in' }).click();
+  await text(adm, 'Incorrect username or password');
+  await adm.getByLabel('Password').fill(PASSWORD);
+  await adm.getByRole('button', { name: 'Sign in' }).click();
+  await text(adm, 'LIVE: measured on this server');
+  await text(adm, '2 / 20');
+  const seen = await adm.locator('body').innerText();
+  assert.ok(!seen.includes(id) && !seen.includes('FS-02') && !seen.includes('Saran'));
+  ok('live: admin sign-in; dashboard shows the room but no full ID, name or message');
+
+  await a.getByText('This room is about to close').waitFor({ timeout: 40_000 });
+  await a.waitForURL('**/expired', { timeout: 65_000 });
+  await b.waitForURL('**/expired');
+  assert.ok(Math.abs(Date.now() - opened - 60_000) < 2500, 'expired on time');
+  await b.goto(`${LIVE}/join#${id}`);
+  await b.getByLabel('Display name').fill('Late');
+  await b.getByRole('button', { name: 'Join secure room' }).click();
+  await b.getByRole('alert').getByText('Room expired.').waitFor();
+  ok('live: real 60 s expiry in both browsers, rejoin refused');
+
+  await adm.getByRole('link', { name: 'Server settings' }).click();
+  await adm.getByRole('button', { name: 'Restart backend' }).click();
+  await adm.getByRole('dialog').getByLabel(/Confirm/).fill(PASSWORD);
+  await adm.getByRole('dialog').getByRole('button', { name: 'Restart backend' }).click();
+  await adm.getByRole('heading', { name: 'Administrator sign-in' }).waitFor(); // sessions do not survive a restart
+  await up(`${LIVE}/api/health`);
+  ok('live: restart from the dashboard, supervisor brings the backend back');
+}
+
+async function phone() {
+  const p = await page({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const path of ['/', '/create', '/join', '/security']) { await p.goto(DEMO + path); await p.getByRole('heading', { level: 1 }).waitFor(); await noSideScroll(p, path); }
+  await shot(p, 'phone-security');
+  await p.goto(DEMO); await shot(p, 'phone-landing');
+  await p.goto(`${DEMO}/create`);
+  await p.getByLabel('Display name').fill('Phone');
+  await p.getByRole('button', { name: 'Create secure room' }).click();
+  await p.getByRole('link', { name: 'Enter room' }).click();
+  await p.waitForTimeout(9500);
+  await noSideScroll(p, 'room');
+  await shot(p, 'phone-room');
+  await p.getByRole('button', { name: /show list/ }).click();
+  await p.getByRole('heading', { name: 'Participants' }).waitFor();
+  await p.goto(`${DEMO}/admin.html?mode=demo`);
+  for (const name of ['Active rooms', 'System monitoring', 'Server logs', 'Privacy architecture', 'Server settings']) {
+    await p.getByRole('button', { name: 'Menu' }).click();
+    await p.getByRole('link', { name }).click();
+    await noSideScroll(p, name);
+  }
+  await shot(p, 'phone-admin');
+  ok('phone width: no sideways scrolling, participant list and menu work');
+}
+
+const results = await Promise.allSettled([demoUser(), demoAdmin(), live(), phone()]);
+await browser.close();
+await vite.close();
+if (process.platform === 'win32') spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); else server.kill('SIGTERM');
+const failed = results.filter((r) => r.status === 'rejected');
+failed.forEach((r) => console.error('FAILED', r.reason));
+problems.forEach((p) => console.error('PAGE ERROR', p));
+console.log(`${passed.length} browser checks passed, ${failed.length} flows failed, ${problems.length} page errors`);
+process.exit(failed.length || problems.length ? 1 : 0);

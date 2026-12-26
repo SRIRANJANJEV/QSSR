@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import test, { after, before } from 'node:test';
+import { io } from 'socket.io-client';
+import type { IncomingEnvelope } from '../shared/protocol.js';
+import { acceptAll, client, raw, startServer, texts, until, wait } from './helpers.js';
+
+let s: Awaited<ReturnType<typeof startServer>>;
+before(async () => { s = await startServer(); });
+after(() => s.app.stop());
+const host = async (lifetimeSec = 300, maxParticipants = 20) => { const c = acceptAll(client(s.url)); await c.create({ name: 'Host', lifetimeSec, maxParticipants }); return c; };
+const guest = async (roomId: string, name = 'Guest') => { const c = client(s.url); await c.join({ name, roomId }); return c; };
+const idOf = (c: ReturnType<typeof client>) => c.getState().room!.id;
+const code = (c: string) => (e: unknown) => (e as { code: string }).code === c;
+
+test('create, join, chat both ways, typing, leave', async () => {
+  const h = await host(), g = await guest(idOf(h));
+  await until(() => h.getState().participants.length === 2);
+  await h.send('from host');
+  await g.send('from guest');
+  await until(() => texts(g).length === 2 && texts(h).length === 2);
+  assert.deepEqual(texts(g).sort(), ['from guest', 'from host']);
+  h.setTyping(true);
+  await until(() => g.getState().typing.length === 1);
+  assert.equal(h.safetyNumber(g.getState().selfId!), g.safetyNumber(h.getState().selfId!));
+  g.leave();
+  await until(() => h.getState().participants.length === 1);
+  assert.equal(g.getState().closeReason, 'left');
+  h.leave();
+});
+
+test('server memory, logs and relayed traffic never contain the plaintext', async () => {
+  const secret = 'PLAINTEXT-CANARY-9313';
+  const h = await host(), g = await guest(idOf(h), 'NAME-CANARY');
+  await until(() => h.getState().participants.length === 2);
+  const wire: string[] = [];
+  raw(g).onAny((...a) => wire.push(JSON.stringify(a)));
+  await h.send(secret);
+  await until(() => texts(g).includes(secret));
+  assert.ok(wire.some((w) => w.includes('msg:new')));
+  assert.ok(!wire.join().includes(secret));
+  const logs = JSON.stringify(s.app.logger.recent());
+  assert.ok(!logs.includes(secret) && !logs.includes('NAME-CANARY') && !logs.includes(idOf(h)));
+  h.leave(); g.leave();
+});
+
+test('20 people fit, the 21st is refused, and all 19 others receive a message', async () => {
+  const h = await host();
+  // 24 simultaneous attempts for 19 free places
+  const tries = await Promise.allSettled(Array.from({ length: 24 }, (_, i) => guest(idOf(h), `G${i}`)));
+  const inside = tries.flatMap((t) => (t.status === 'fulfilled' ? [t.value] : []));
+  const refused = tries.flatMap((t) => (t.status === 'rejected' ? [t.reason.code] : []));
+  assert.equal(inside.length, 19);
+  assert.deepEqual(refused, Array(5).fill('ROOM_FULL'));
+  await until(() => h.getState().participants.length === 20);
+  await h.send('all hands');
+  await until(() => inside.every((g) => texts(g).includes('all hands')));
+  [h, ...inside].forEach((c) => c.leave());
+});
+
+test('a capacity above 20 and unlisted lifetimes are refused', async () => {
+  await assert.rejects(host(300, 21), code('INVALID_PAYLOAD'));
+  await assert.rejects(host(7), code('INVALID_PAYLOAD'));
+});
+
+test('expiry: clients are told, state is removed, joining says expired', async () => {
+  const h = await host(1), id = idOf(h), g = await guest(id);
+  await h.send('soon gone');
+  await until(() => h.getState().phase === 'closed' && g.getState().phase === 'closed');
+  assert.equal(g.getState().closeReason, 'expired');
+  assert.deepEqual(g.getState().messages, []);
+  assert.equal(g.getState().room, null);
+  assert.equal(s.app.rooms.get(id), undefined);
+  await assert.rejects(guest(id), code('ROOM_EXPIRED'));
+  await assert.rejects(g.send('late'), code('NOT_A_MEMBER'));
+});
+
+test('unknown room is invalid; only the creator can end a room', async () => {
+  await assert.rejects(guest('QS-0000-0000-0000-0000'), code('INVALID_ROOM'));
+  const h = await host(), g = await guest(idOf(h));
+  await assert.rejects(g.end(), code('NOT_ALLOWED'));
+  await h.end();
+  await until(() => g.getState().closeReason === 'ended_by_host');
+});
+
+const strictHost = async () => { const c = client(s.url); await c.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 3 }); return c; };
+/** Asks to join without waiting for the answer. */
+const ask = async (h: ReturnType<typeof client>, name: string) => {
+  const c = client(s.url), before = h.getState().requests.length;
+  const result = c.join({ name, roomId: idOf(h) }).then(() => 'in', (e) => e.code as string);
+  await until(() => h.getState().requests.length === before + 1 && c.getState().phase === 'waiting');
+  return { c, result, id: h.getState().requests.at(-1)!.id };
+};
+
+test('nobody enters or receives anything before the creator accepts', async () => {
+  const h = await strictHost(), member = await ask(h, 'Member');
+  await h.decide(member.id, true);
+  assert.equal(await member.result, 'in');
+  const w = await ask(h, 'Waiting');
+  assert.equal(member.c.getState().requests.length, 0, 'only the creator sees requests');
+  const heard: string[] = [];
+  raw(w.c).onAny((e) => heard.push(e));
+  await h.send('members only');
+  await until(() => texts(member.c).includes('members only'));
+  h.setTyping(true);
+  await wait(100);
+  assert.deepEqual(heard, []);
+  assert.equal(h.getState().participants.length, 2);
+  const probe = async (event: string, p: object, c = w.c) => (await raw(c).timeout(3000).emitWithAck(event, p)).error?.code;
+  assert.equal(await probe('typing', { active: true }), 'NOT_A_MEMBER');
+  assert.equal(await probe('join:decide', { id: w.id, accept: true }), 'NOT_A_MEMBER', 'cannot accept oneself');
+  assert.equal(await probe('join:decide', { id: w.id, accept: true }, member.c), 'NOT_ALLOWED', 'members cannot accept');
+  await h.decide(w.id, true);
+  assert.equal(await w.result, 'in');
+  assert.deepEqual(texts(w.c), [], 'no earlier messages');
+  assert.equal(h.getState().participants.length, 3);
+  h.leave(); member.c.leave(); w.c.leave();
+});
+
+test('declined, cancelled, full, closed and creator gone', async () => {
+  const h = await strictHost();
+  const no = await ask(h, 'No');
+  await h.decide(no.id, false);
+  assert.equal(await no.result, 'JOIN_DECLINED');
+  assert.equal(no.c.getState().phase, 'idle');
+  const gone = await ask(h, 'Gone');
+  gone.c.cancelJoin();
+  assert.equal(await gone.result, 'CANCELLED');
+  await until(() => h.getState().requests.length === 0);
+  await assert.rejects(h.decide(gone.id, true), code('NOT_ALLOWED'));
+  const [a, b, c] = [await ask(h, 'A'), await ask(h, 'B'), await ask(h, 'C')];
+  await h.decide(a.id, true);
+  await h.decide(b.id, true);
+  assert.equal(await c.result, 'ROOM_FULL');
+  b.c.leave();
+  await until(() => h.getState().participants.length === 2);
+  const late = await ask(h, 'Late');
+  h.leave();
+  assert.equal(await late.result, 'NOT_ALLOWED');
+  await assert.rejects(client(s.url).join({ name: 'X', roomId: idOf(a.c) }), code('NOT_ALLOWED'));
+  a.c.leave();
+  const h2 = await strictHost(), z = await ask(h2, 'Z');
+  await h2.end();
+  assert.equal(await z.result, 'ROOM_EXPIRED');
+});
+
+test('the creator still sees requests after reconnecting', async (t) => {
+  const r = await startServer({ resumeGraceMs: 8000 });
+  t.after(() => r.app.stop());
+  const h = client(r.url), g = client(r.url);
+  await h.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 5 });
+  raw(h).io.engine.close();
+  await until(() => h.getState().connection === 'reconnecting');
+  const joined = g.join({ name: 'Guest', roomId: idOf(h) });
+  await until(() => h.getState().connection === 'connected' && h.getState().requests.length === 1, 6000);
+  await h.decide(h.getState().requests[0].id, true);
+  await joined;
+  assert.equal(g.getState().participants.length, 2);
+});
+
+test('hostile client: replay, stale time, malformed, non-member, oversized', async () => {
+  const h = await host(), g = await guest(idOf(h));
+  await until(() => h.getState().participants.length === 2);
+  const seen: IncomingEnvelope[] = [];
+  raw(g).on('msg:new', (e) => seen.push(e));
+  await h.send('one');
+  await until(() => seen.length === 1);
+  const gid = g.getState().selfId!;
+  const env = { seq: 1, ts: Date.now(), nonce: seen[0].nonce, ct: seen[0].ct, wraps: { [gid]: seen[0].wrap } };
+  const send = async (e: object, c = h) => (await raw(c).timeout(3000).emitWithAck('msg:send', e)).error?.code;
+  assert.equal(await send(env), 'REPLAY_REJECTED');
+  assert.equal(await send({ ...env, seq: 50, ts: Date.now() - 60_000 }), 'REPLAY_REJECTED');
+  assert.equal(await send({ ...env, seq: 51, extra: 1 }), 'INVALID_PAYLOAD');
+  assert.equal(await send({ ...env, seq: 52, ct: 'A'.repeat(40_000) }), 'INVALID_PAYLOAD');
+  assert.equal(await send(null as never), 'INVALID_PAYLOAD');
+  // A replay that a malicious server forwards anyway is caught by the recipient.
+  const mine = raw(g);
+  (mine as unknown as { emitReserved: unknown; listeners: (e: string) => ((x: unknown) => void)[] }).listeners('msg:new')[0](seen[0]);
+  assert.deepEqual(texts(g), ['one']);
+  assert.match(g.getState().messages.at(-1)!.text, /failed verification/);
+  const outsider = io(s.url, { transports: ['websocket'] });
+  assert.equal((await outsider.timeout(3000).emitWithAck('msg:send', { ...env, seq: 53 })).error.code, 'NOT_A_MEMBER');
+  outsider.emit('no-such-event');
+  outsider.emit('msg:send', 'A'.repeat(100_000)); // above the transport cap: the connection is cut
+  await until(() => outsider.disconnected);
+  outsider.close();
+  h.leave(); g.leave();
+});
+
+test('message flood is rate limited', async () => {
+  const h = await host();
+  const results = await Promise.allSettled(Array.from({ length: 30 }, (_, i) => h.send(`m${i}`)));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 20);
+  h.leave();
+});
+
+test('dropped connection resumes with the same identity and keeps working', async (t) => {
+  const r = await startServer({ resumeGraceMs: 8000 });
+  t.after(() => r.app.stop());
+  const h = acceptAll(client(r.url)), g = client(r.url);
+  await h.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 5 });
+  await g.join({ name: 'Guest', roomId: idOf(h) });
+  await until(() => h.getState().participants.length === 2);
+  const gid = g.getState().selfId;
+  raw(g).io.engine.close();
+  await until(() => g.getState().connection === 'reconnecting');
+  await until(() => g.getState().connection === 'connected', 6000);
+  assert.equal(g.getState().selfId, gid);
+  assert.equal(h.getState().participants.length, 2);
+  await h.send('after resume');
+  await until(() => texts(g).includes('after resume'));
+});
+
+test('a long absence releases the place', async () => {
+  const h = await host(), g = await guest(idOf(h));
+  await until(() => h.getState().participants.length === 2);
+  raw(g).io.reconnection(false);
+  raw(g).io.engine.close();
+  await until(() => h.getState().participants.length === 1);
+  h.leave();
+  g.leave(); // clears its local expiry timer
+});
+
+test('foreign origins and excess connections are refused; admin is not on the public port', async (ctx) => {
+  const bad = io(s.url, { transports: ['websocket'], extraHeaders: { origin: 'https://evil.example' }, reconnection: false });
+  await new Promise<void>((ok, fail) => { bad.on('connect_error', () => ok()); bad.on('connect', () => fail(new Error('connected'))); });
+  let stopped = false;
+  const t = await startServer({ limits: { maxConnectionsPerIp: 2, createPerMinutePerIp: 1 } });
+  ctx.after(() => (stopped ? undefined : t.app.stop()));
+  const socks = [0, 1, 2].map(() => io(t.url, { transports: ['websocket'], reconnection: false, forceNew: true }));
+  await wait(400);
+  assert.equal(socks.filter((x) => x.connected).length, 2);
+  socks.forEach((x) => x.close());
+  await wait(100);
+  const c1 = client(t.url), c2 = client(t.url);
+  await c1.create({ name: 'a', lifetimeSec: 300, maxParticipants: 2 });
+  await assert.rejects(c2.create({ name: 'a', lifetimeSec: 300, maxParticipants: 2 }), code('RATE_LIMITED'));
+  stopped = true;
+  await t.app.stop();
+  await until(() => c1.getState().closeReason === 'server_shutdown');
+  for (const p of ['/api/admin/snapshot', '/admin.html']) assert.equal((await fetch(s.url + p)).status, 404);
+  const health = await fetch(`${s.url}/api/health`);
+  assert.match(health.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
+  assert.equal(health.headers.get('access-control-allow-origin'), null);
+});
