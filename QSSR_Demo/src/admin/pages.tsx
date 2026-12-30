@@ -138,7 +138,7 @@ export function RoomsPage({ d, act }: { d: AdminSnapshot; act: Act }) {
   return (
     <Panel className="p-5">
       <RoomTable rooms={d.rooms} now={d.now} act={act} />
-      <p className="mt-4 text-sm text-dim">Room IDs are masked because a full ID is enough to join. Participant names are not sent to this dashboard. Closed rooms stay listed for 10 minutes.</p>
+      <p className="mt-4 text-sm text-dim">Room IDs are masked because a full ID is enough to ask to join. Participant names are not sent to this dashboard. Closed rooms stay listed for 10 minutes.</p>
     </Panel>
   );
 }

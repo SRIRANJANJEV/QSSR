@@ -1,7 +1,18 @@
 import { io, type Socket } from 'socket.io-client';
 import type { Ack, CloseReason, IncomingEnvelope, JoinRequest, PublicParticipant, SessionGrant } from '../../shared/protocol.js';
+import { bytesToHex as toHex } from '@noble/hashes/utils.js';
 import { SecureSession, safetyNumber } from './crypto.js';
+import { append, follows, isEntry, isEntryText, isHeader, isKind, makeHeader, MAX_ENTRIES, type EntryKind, type TimelineEntry, type TimelineHeader } from './timeline.js';
 import { RoomService, ServiceError, type CreateOptions, type JoinOptions } from './room-service.js';
+
+/** What travels inside the encryption. The server cannot tell these apart. */
+type Payload =
+  | { t: 'chat'; text: string }
+  | { t: 'propose'; id: string; kind: EntryKind; text: string }      // author to everyone
+  | { t: 'entries'; header: TimelineHeader; entries: TimelineEntry[] } // creator to everyone, or to a newcomer
+  | { t: 'sync'; have: number };                                       // member to creator, after a gap
+const CHUNK_BYTES = 14_000; // stays well below the server's envelope limit
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Real backend, real encryption. Keys and messages live only in this object. */
 export class LiveRoomService extends RoomService {
@@ -13,11 +24,23 @@ export class LiveRoomService extends RoomService {
   private lastSeen = new Map<string, number>();
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private stopWaiting: ((e: ServiceError) => void) | null = null;
+  /** Entry proposals as their authors sent them, to notice if the creator records something else. */
+  private proposals = new Map<string, { from: string; kind: EntryKind; text: string }>();
+  private early = new Map<number, TimelineEntry>();
+  private waitingEntries = new Map<string, () => void>();
+  private newcomers = new Set<string>();
+  private needSync = false;
+  private outbox: Promise<void> = Promise.resolve();
   private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly url?: string) { super(); }
 
-  create(o: CreateOptions) { return this.enter('room:create', { ...o }); }
+  /** The incident name stays on this device and in encrypted messages; the server only gets the rest. */
+  async create({ title, severity, ...o }: CreateOptions) {
+    await this.enter('room:create', { ...o });
+    const { room } = this.state;
+    if (room) this.patch({ incident: makeHeader(room.id, title, severity, room.createdAt, false) });
+  }
   join(o: JoinOptions) { return this.enter('room:join', { ...o }); }
   cancelJoin() { this.stopWaiting?.(new ServiceError('CANCELLED', 'You stopped waiting.')); }
   async decide(id: string, accept: boolean) {
@@ -30,9 +53,24 @@ export class LiveRoomService extends RoomService {
     if (!room || !selfId || !this.session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
     if (this.state.connection !== 'connected') throw new ServiceError('CONNECTION_FAILED', 'Reconnecting. Your message was not sent.');
     const peers = participants.filter((p) => p.id !== selfId);
-    const env = this.session.seal(room.id, selfId, peers, text, ++this.seq, Math.round(this.now()));
-    await this.request('msg:send', env);
+    const env = await this.transmit({ t: 'chat', text }, peers);
     if (this.state.phase === 'active') this.addMessage({ kind: 'message', from: selfId, name: participants.find((p) => p.id === selfId)?.name, at: env.ts, text, ciphertext: env.ct });
+  }
+  async record(kind: EntryKind, text: string) {
+    const { selfId, participants, timeline, incident } = this.state;
+    const host = participants.find((p) => p.isHost);
+    if (!selfId || !this.session || !incident) throw new ServiceError('NOT_RECORDED', 'The timeline is not ready yet. Try again in a moment.');
+    if (!host) throw new ServiceError('NOT_RECORDED', 'The room creator has left, so the timeline is closed. You can still export it.');
+    if (!host.connected || this.state.connection !== 'connected') throw new ServiceError('NOT_RECORDED', 'The connection is being restored. The entry was not recorded.');
+    if (timeline.length >= MAX_ENTRIES) throw new ServiceError('NOT_RECORDED', `The timeline is full (${MAX_ENTRIES} entries).`);
+    const id = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    this.proposals.set(id, { from: selfId, kind, text });
+    const done = new Promise<void>((ok) => this.waitingEntries.set(id, ok));
+    try {
+      await this.transmit({ t: 'propose', id, kind, text }, participants.filter((p) => p.id !== selfId));
+      if (host.id === selfId) this.commit(id, selfId, kind, text);
+      if (!(await Promise.race([done.then(() => true), pause(10_000)]))) throw new ServiceError('NOT_RECORDED', 'The room creator did not confirm the entry. Check the timeline before trying again.');
+    } finally { this.waitingEntries.delete(id); }
   }
   setTyping(active: boolean) { this.socket?.emit('typing', { active }); }
   leave() { this.socket?.emit('room:leave', {}); this.teardown('left'); }
@@ -87,6 +125,7 @@ export class LiveRoomService extends RoomService {
     this.patch({ phase: 'active', connection: 'connected', room, selfId: g.selfId, participants, requests: g.requests ?? [], clockOffset: g.serverNow - Date.now() });
     clearTimeout(this.expiryTimer);
     // The server enforces expiry. This covers a client that is offline when it happens.
+    if (this.state.timeline.length || this.state.incident) this.needSync = true;
     this.expiryTimer = setTimeout(() => this.teardown('expired'), room.expiresAt - g.serverNow + 1500);
   }
 
@@ -94,7 +133,7 @@ export class LiveRoomService extends RoomService {
     const people = () => this.state.participants;
     const nameOf = (id: string) => people().find((p) => p.id === id)?.name ?? 'Someone';
 
-    socket.on('participant:joined', (p: PublicParticipant) => { this.patch({ participants: [...people(), p] }); this.system(`${p.name} joined the room`); });
+    socket.on('participant:joined', (p: PublicParticipant) => { this.patch({ participants: [...people(), p] }); this.system(`${p.name} (${p.role}) joined the room`); this.welcome(p.id); });
     socket.on('join:request', (r: JoinRequest) => this.patch({ requests: [...this.state.requests, r] }));
     socket.on('join:withdrawn', ({ id }: { id: string }) => this.patch({ requests: this.state.requests.filter((r) => r.id !== id) }));
     socket.on('participant:left', ({ id }: { id: string }) => {
@@ -102,8 +141,10 @@ export class LiveRoomService extends RoomService {
       this.patch({ participants: people().filter((p) => p.id !== id), typing: this.state.typing.filter((t) => t !== id) });
       this.system(`${name} left the room`);
     });
-    socket.on('participant:presence', ({ id, connected }: { id: string; connected: boolean }) =>
-      this.patch({ participants: people().map((p) => (p.id === id ? { ...p, connected } : p)) }));
+    socket.on('participant:presence', ({ id, connected }: { id: string; connected: boolean }) => {
+      this.patch({ participants: people().map((p) => (p.id === id ? { ...p, connected } : p)) });
+      if (connected && people().find((p) => p.id === id)?.isHost) { this.needSync = true; this.sync(); }
+    });
     socket.on('typing', ({ id, active }: { id: string; active: boolean }) => this.markTyping(id, active));
     socket.on('msg:new', (env: IncomingEnvelope) => this.receive(env));
     socket.on('room:closed', ({ reason }: { reason: CloseReason }) => this.teardown(reason));
@@ -116,6 +157,7 @@ export class LiveRoomService extends RoomService {
     if (phase !== 'active' || !room || !selfId) return;
     try {
       this.apply(await this.request<SessionGrant>('room:resume', { roomId: room.id, participantId: selfId, sessionToken: this.token }));
+      this.sync();
       this.system('Reconnected. Messages sent while you were offline were not stored and cannot be recovered.');
     } catch (e) {
       const code = e instanceof ServiceError ? e.code : null;
@@ -128,13 +170,113 @@ export class LiveRoomService extends RoomService {
     const { room, selfId, participants } = this.state;
     const sender = participants.find((p) => p.id === env.from);
     if (!room || !selfId || !sender || !this.session) return;
-    this.markTyping(sender.id, false);
     try {
       if (env.seq <= (this.lastSeen.get(sender.id) ?? 0)) throw new Error('replayed');
-      const text = this.session.open(room.id, selfId, sender, env);
+      const payload = JSON.parse(this.session.open(room.id, selfId, sender, env)) as Payload;
       this.lastSeen.set(sender.id, env.seq);
-      this.addMessage({ kind: 'message', from: sender.id, name: sender.name, at: env.ts, text, ciphertext: env.ct });
+      if (payload.t === 'chat' && typeof payload.text === 'string') {
+        this.markTyping(sender.id, false);
+        this.addMessage({ kind: 'message', from: sender.id, name: sender.name, at: env.ts, text: payload.text, ciphertext: env.ct });
+      } else this.handleTimeline(sender, payload);
     } catch { this.system(`A message from ${sender.name} failed verification and was discarded`); }
+  }
+
+  /* ---------- timeline: the creator's client puts entries in order, everyone checks the result ---------- */
+
+  private get isHost() { const { participants, selfId } = this.state; return !!participants.find((p) => p.id === selfId)?.isHost; }
+
+  private handleTimeline(sender: PublicParticipant, p: Payload) {
+    if (p.t === 'propose' && typeof p.id === 'string' && p.id.length <= 64 && isKind(p.kind) && isEntryText(p.text)) {
+      if (this.proposals.has(p.id)) return;
+      this.proposals.set(p.id, { from: sender.id, kind: p.kind, text: p.text });
+      if (this.isHost) this.commit(p.id, sender.id, p.kind, p.text);
+    } else if (p.t === 'entries' && sender.isHost && isHeader(p.header) && Array.isArray(p.entries) && p.entries.every(isEntry)) this.accept(p.header, p.entries);
+    else if (p.t === 'sync' && this.isHost && Number.isInteger(p.have) && p.have >= 0) {
+      if (p.have < this.state.timeline.length) this.sendEntries(p.have, [sender.id]);
+    } else throw new Error('unexpected payload');
+  }
+
+  /** Creator only. Name and role come from the member list, not from what the author wrote. */
+  private commit(id: string, from: string, kind: EntryKind, text: string) {
+    const { incident, timeline, participants } = this.state;
+    const author = participants.find((p) => p.id === from);
+    if (!incident || !author || timeline.length >= MAX_ENTRIES) return;
+    const entry = append(incident, timeline, { proposalId: id, at: Math.round(this.now()), kind, author: author.name, role: author.role, text });
+    this.patch({ timeline: [...timeline, entry] });
+    this.waitingEntries.get(id)?.();
+    this.sendEntries(entry.index);
+  }
+
+  private accept(header: TimelineHeader, entries: TimelineEntry[]) {
+    const alert = (timelineAlert: string) => this.patch({ timelineAlert });
+    const known = this.state.incident;
+    if (known && JSON.stringify(known) !== JSON.stringify(header)) return alert('The room creator changed the incident details after the start.');
+    if (!known) this.patch({ incident: header });
+    for (const e of entries) {
+      const have = this.state.timeline[e.index];
+      if (have && have.hash !== e.hash) return alert(`Entry ${e.index + 1} was sent again with different content.`);
+      if (!have) this.early.set(e.index, e);
+    }
+    for (let next; (next = this.early.get(this.state.timeline.length));) {
+      this.early.delete(next.index);
+      if (!follows(header, this.state.timeline, next)) return alert(`Entry ${next.index + 1} does not fit the chain and was refused.`);
+      const said = this.proposals.get(next.proposalId);
+      const author = said && this.state.participants.find((p) => p.id === said.from);
+      if (said && (said.text !== next.text || said.kind !== next.kind || (author && (author.name !== next.author || author.role !== next.role)))) alert(`Entry ${next.index + 1} differs from what its author sent.`);
+      this.patch({ timeline: [...this.state.timeline, next] });
+      this.waitingEntries.get(next.proposalId)?.();
+    }
+    if (this.early.size) { this.needSync = true; this.sync(); }
+  }
+
+  /** Newcomers get the incident name and the timeline so far, but never earlier chat. */
+  private welcome(id: string) {
+    if (!this.isHost) return;
+    if (!this.newcomers.size) setTimeout(() => { const ids = [...this.newcomers]; this.newcomers.clear(); this.sendEntries(0, ids); }, 150); // one message for people accepted together
+    this.newcomers.add(id);
+  }
+
+  private sync() {
+    const host = this.state.participants.find((p) => p.isHost);
+    if (!this.needSync || !host?.connected || this.isHost) return;
+    this.needSync = false;
+    this.queue({ t: 'sync', have: this.state.timeline.length }, [host.id]);
+  }
+
+  private sendEntries(from: number, to?: string[]) {
+    const { incident: header, timeline } = this.state;
+    if (!header) return;
+    let chunk: TimelineEntry[] = [], size = 0;
+    const flush = () => { this.queue({ t: 'entries', header, entries: chunk }, to); chunk = []; size = 0; };
+    for (const e of timeline.slice(from)) {
+      const bytes = new TextEncoder().encode(JSON.stringify(e)).length;
+      if (size + bytes > CHUNK_BYTES) flush();
+      chunk.push(e);
+      size += bytes;
+    }
+    if (chunk.length || from === 0) flush();
+  }
+
+  /** Background sends, in order; waits and repeats when the server's rate limit is reached. */
+  private queue(payload: Payload, to?: string[]) {
+    const session = this.session;
+    this.outbox = this.outbox.then(async () => {
+      while (session && this.session === session) {
+        const peers = this.state.participants.filter((p) => p.id !== this.state.selfId && (!to || to.includes(p.id)));
+        if (!peers.length) return;
+        try { await this.transmit(payload, peers); return; }
+        catch (e) { if (!(e instanceof ServiceError && e.code === 'RATE_LIMITED')) return; } // a member who missed it will ask again
+        await pause(1500);
+      }
+    });
+  }
+
+  private async transmit(payload: Payload, peers: PublicParticipant[]) {
+    const { room, selfId } = this.state;
+    if (!room || !selfId || !this.session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
+    const env = this.session.seal(room.id, selfId, peers, JSON.stringify(payload), ++this.seq, Math.round(this.now()));
+    await this.request('msg:send', env);
+    return env;
   }
 
   private markTyping(id: string, active: boolean) {
@@ -158,6 +300,11 @@ export class LiveRoomService extends RoomService {
     this.typingTimers.forEach(clearTimeout);
     this.typingTimers.clear();
     this.lastSeen.clear();
+    this.proposals.clear();
+    this.early.clear();
+    this.waitingEntries.clear();
+    this.newcomers.clear();
+    this.needSync = false;
     this.stopWaiting = null;
     this.session?.destroy();
     this.session = null;

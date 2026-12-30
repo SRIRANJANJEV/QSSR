@@ -20,7 +20,7 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { IncomingEnvelope, OutgoingEnvelope } from '../../shared/protocol.js';
 
-const VERSION = 'qssr/v1';
+const VERSION = 'qssr/v2';
 export const toBase64 = (b: Uint8Array) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join(''));
 export const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 

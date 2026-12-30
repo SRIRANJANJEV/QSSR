@@ -43,7 +43,7 @@ The app starts in Live mode when a server answers and in Demo mode otherwise. A 
 | `npm run dev` | Backend and client with reload (5173, proxied to 3001 and 3002) |
 | `npm run build` | Typecheck and build client and server |
 | `npm start` | Run the built server under a small supervisor (needed for "Restart backend") |
-| `npm test` | 29 unit and integration tests, about 6 s |
+| `npm test` | 36 unit and integration tests, about 8 s |
 | `npm run test:e2e` | Browser checks with Google Chrome, about 65 s; run `npm run build` first |
 
 ## Layout
@@ -57,6 +57,7 @@ src/services/room-service.ts       the interface the UI talks to
 src/services/live-room-service.ts  real implementation
 src/services/demo-room-service.ts  simulated implementation
 src/services/crypto.ts             end-to-end encryption
+src/services/timeline.ts           hash-chained incident timeline, export and checking
 src/features.ts                    what is implemented, simulated, planned
 src/admin/                         control center UI
 deploy/                            Nginx and systemd templates (not yet run on the target server)
@@ -74,7 +75,9 @@ deploy/                            Nginx and systemd templates (not yet run on t
 ## Known limitations
 
 - The room creator must accept each person, but names are self-chosen. There are no user accounts yet.
-- If the creator leaves for good, nobody new can join that room.
+- If the creator leaves for good, nobody new can join that room and no new timeline entries can be recorded. Everyone can still export.
+- The timeline is lost when the room closes unless someone exports it. It holds up to 200 entries.
+- Roles are labels that people choose. They grant no permissions.
 - 20 participants were tested functionally with clients on one development PC. The Pentium server has not been benchmarked.
 - HTTPS, Nginx, systemd and the firewall check have not been run on the target server.
 - Refreshing the page drops the private key, so you leave the room and must ask to join again. A creator who refreshes loses the creator role.

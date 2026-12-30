@@ -17,7 +17,7 @@ export function JoinRequests() {
         <ul aria-live="polite" className="max-h-44 space-y-2 overflow-y-auto">
           {state.requests.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <span className="wrap-anywhere"><strong className="font-semibold">{r.name}</strong> wants to join</span>
+              <span className="wrap-anywhere"><strong className="font-semibold">{r.name}</strong> ({r.role}) wants to join</span>
               <span className="flex gap-2">
                 <Button aria-label={`Accept ${r.name}`} onClick={() => void decide(r.id, true)}>Accept</Button>
                 <Button aria-label={`Decline ${r.name}`} variant="secondary" onClick={() => void decide(r.id, false)}>Decline</Button>
@@ -25,7 +25,7 @@ export function JoinRequests() {
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-sm text-dim">A name is not proof of identity. Accept only people you are expecting.</p>
+        <p className="mt-2 text-sm text-dim">A name or role is not proof of identity. Accept only people you are expecting.</p>
         {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
       </div>
     </section>

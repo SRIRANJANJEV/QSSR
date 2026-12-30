@@ -1,8 +1,9 @@
-import { Code2, LogOut, Send, ShieldAlert, ShieldCheck, Users, X } from 'lucide-react';
+import { Code2, ListChecks, LogOut, Send, ShieldAlert, ShieldCheck, Users, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { EXPIRING_THRESHOLD_MS, MAX_MESSAGE_CHARS } from '../../shared/protocol.js';
 import { Brand, ModeBanner } from '../components/Shell.js';
+import { TimelinePanel } from '../components/TimelinePanel.js';
 import { JoinRequests } from '../components/JoinRequests.js';
 import { Button, clock, CopyButton, cx, mmss, useNow } from '../components/ui.js';
 import { ServiceError, type ChatMessage } from '../services/room-service.js';
@@ -31,7 +32,7 @@ function Countdown() {
         <RoomActions />
       </div>
       <div className="h-1 bg-raised" aria-hidden><div className={cx('h-full transition-[width] duration-300 ease-linear', soon ? 'bg-danger' : 'bg-cyan')} style={{ width: `${(left / (expiresAt - createdAt)) * 100}%` }} /></div>
-      {soon && <p role="status" className="bg-danger/15 px-4 py-2.5 text-center font-medium">This room is about to close. Finish your last message: nothing can be recovered afterwards.</p>}
+      {soon && <p role="status" className="bg-danger/15 px-4 py-2.5 text-center font-medium">This room is about to close. {state.timeline.length ? 'Export the timeline now if you need it: ' : 'Finish your last message: '}nothing can be recovered afterwards.</p>}
     </>
   );
 }
@@ -59,7 +60,9 @@ function RoomActions() {
 
 function ActiveRoom() {
   const { state } = useRoom();
-  const [showPeople, setShowPeople] = useState(false);
+  const [tab, setTab] = useState<'people' | 'timeline'>('people');
+  const [open, setOpen] = useState(false); // only matters on narrow screens, where the panel slides over the chat
+  const show = (t: typeof tab) => { setTab(t); setOpen(true); };
   const online = state.connection === 'connected';
   return (
     <div className="flex h-dvh flex-col">
@@ -68,7 +71,10 @@ function ActiveRoom() {
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b border-line px-4 py-2">
           <div className="flex min-w-0 items-center gap-5">
             <span className="max-lg:hidden"><Brand /></span>
-            <span data-testid="room-id" className="font-mono text-sm break-all sm:text-base">{state.room!.id}</span>
+            <div className="min-w-0">
+              {state.incident?.title && <h1 className="truncate font-semibold">{state.incident.title}{state.incident.severity && <span className={cx('ml-2.5 text-sm font-medium', ['High', 'Critical'].includes(state.incident.severity) ? 'text-danger' : 'text-dim')}>{state.incident.severity}</span>}</h1>}
+              <span data-testid="room-id" className={cx('font-mono break-all', state.incident?.title ? 'text-sm text-dim' : 'text-sm sm:text-base')}>{state.room!.id}</span>
+            </div>
             <span className="max-md:hidden"><CopyButton variant="quiet" text={`${location.origin}/join#${state.room!.id}`} label="Copy invitation" /></span>
           </div>
           <div className="flex items-center gap-4 text-sm">
@@ -76,8 +82,11 @@ function ActiveRoom() {
               <span aria-hidden className="size-2 rounded-full bg-current" />{online ? 'Connected' : 'Reconnecting'}
             </span>
             <Link to="/security" className="inline-flex min-h-11 items-center text-dim hover:text-fg max-sm:hidden">Security</Link>
-            <button type="button" onClick={() => setShowPeople(true)} className="flex min-h-11 items-center gap-2 lg:hidden">
+            <button type="button" onClick={() => show('people')} className="flex min-h-11 items-center gap-2 lg:hidden">
               <Users aria-hidden className="size-4" />{state.participants.length} / {state.room!.maxParticipants}<span className="sr-only">participants, show list</span>
+            </button>
+            <button type="button" onClick={() => show('timeline')} className="flex min-h-11 items-center gap-2 lg:hidden">
+              <ListChecks aria-hidden className="size-4" />{state.timeline.length}<span className="sr-only">timeline entries, show timeline</span>
             </button>
           </div>
         </div>
@@ -86,15 +95,21 @@ function ActiveRoom() {
       <JoinRequests />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Messages /><Composer /></div>
-        <aside aria-label="Participants" className={cx('w-80 shrink-0 flex-col border-l border-line bg-panel lg:flex', showPeople ? 'fixed inset-y-0 right-0 z-10 flex max-w-[90vw]' : 'hidden')}>
-          <People onClose={() => setShowPeople(false)} />
+        <aside aria-label="Participants and timeline" className={cx('w-96 shrink-0 flex-col border-l border-line bg-panel lg:flex', open ? 'fixed inset-y-0 right-0 z-10 flex max-w-[90vw]' : 'hidden')}>
+          <div className="flex items-center gap-1 border-b border-line p-2">
+            {([['people', 'People', state.participants.length], ['timeline', 'Timeline', state.timeline.length]] as const).map(([id, label, n]) => (
+              <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={cx('min-h-10 flex-1 rounded text-[15px]', tab === id ? 'bg-raised font-medium' : 'text-dim hover:text-fg')}>{label} <span className="font-mono text-dim">{n}</span></button>
+            ))}
+            <button type="button" onClick={() => setOpen(false)} aria-label="Close panel" className="grid size-11 place-items-center lg:hidden"><X className="size-5" /></button>
+          </div>
+          {tab === 'people' ? <People /> : <TimelinePanel />}
         </aside>
       </div>
     </div>
   );
 }
 
-function People({ onClose }: { onClose: () => void }) {
+function People() {
   const { service, state } = useRoom();
   const { mode } = useSession();
   const [open, setOpen] = useState<string | null>(null);
@@ -103,7 +118,6 @@ function People({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between border-b border-line px-4 py-2">
         <h2 className="flex min-h-11 items-center font-semibold">Participants</h2>
         <span data-testid="count" className="font-mono text-dim">{state.participants.length} / {state.room!.maxParticipants}</span>
-        <button type="button" onClick={onClose} aria-label="Close participant list" className="grid size-11 place-items-center lg:hidden"><X className="size-5" /></button>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto py-2">
         {state.participants.map((p) => {
@@ -112,7 +126,7 @@ function People({ onClose }: { onClose: () => void }) {
           const row = (
             <>
               <span aria-hidden className={cx('size-2 shrink-0 rounded-full', p.connected ? 'bg-live' : 'bg-demo')} />
-              <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
+              <span className="min-w-0 flex-1 text-left"><span className="block truncate">{p.name}</span><span className="block truncate text-sm text-dim">{p.role}</span></span>
               {detail && <span className="text-sm text-dim">{detail}</span>}
               {mode === 'live' && !self && (verified ? <ShieldCheck aria-label="Verified by you" className="size-4 text-live" /> : <ShieldAlert aria-label="Not verified" className="size-4 text-demo" />)}
             </>
@@ -120,8 +134,8 @@ function People({ onClose }: { onClose: () => void }) {
           return (
             <li key={p.id}>
               {mode === 'live' && !self
-                ? <button type="button" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)} className="flex min-h-10 w-full items-center gap-3 px-4 hover:bg-raised">{row}</button>
-                : <div className="flex min-h-9 items-center gap-3 px-4">{row}</div>}
+                ? <button type="button" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)} className="flex min-h-12 w-full items-center gap-3 px-4 hover:bg-raised">{row}</button>
+                : <div className="flex min-h-12 items-center gap-3 px-4">{row}</div>}
               {open === p.id && (
                 <div className="mx-4 mb-3 rounded-md border border-line bg-ink p-3 text-sm">
                   <p className="text-dim">Safety number. Read it to {p.name} by phone or in person. It must match theirs.</p>
@@ -134,7 +148,7 @@ function People({ onClose }: { onClose: () => void }) {
         })}
       </ul>
       <p className="border-t border-line px-4 py-3 text-sm text-dim">
-        {mode === 'live' ? 'Names are chosen by each person and are not proof of identity. Select someone to compare safety numbers.' : 'Everyone except you is simulated.'}
+        {mode === 'live' ? 'Names and roles are chosen by each person and are not proof of identity. Select someone to compare safety numbers.' : 'Everyone except you is simulated.'}
       </p>
     </>
   );

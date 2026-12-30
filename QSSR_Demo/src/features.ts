@@ -12,6 +12,8 @@ export const FEATURES: { name: string; plain: string; live: FeatureStatus; demo:
   { name: 'Message encryption (AES-256-GCM)', plain: 'Messages are locked on your device. The server relays data it cannot read.', live: 'UNREVIEWED', demo: 'SIMULATED' },
   { name: 'Key agreement (X25519)', plain: 'Each pair of devices derives a shared secret without sending it.', live: 'UNREVIEWED', demo: 'SIMULATED' },
   { name: 'Safety numbers', plain: 'You compare digits with a teammate by phone or in person to detect a swapped key.', live: 'UNREVIEWED', demo: 'PLANNED' },
+  { name: 'Encrypted incident name', plain: 'Incident name and severity reach only people the creator accepts, not the server.', live: 'UNREVIEWED', demo: 'SIMULATED' },
+  { name: 'Tamper-evident incident timeline', plain: 'Each entry is chained to the one before, so later changes can be detected by comparing fingerprints. They cannot be prevented.', live: 'UNREVIEWED', demo: 'SIMULATED' },
   { name: 'Replay protection', plain: 'Copied or out-of-date messages are rejected using sequence numbers and timestamps.', live: 'VERIFIED', demo: 'SIMULATED' },
   { name: 'Rate and size limits', plain: 'Floods, oversized messages and malformed requests are refused.', live: 'VERIFIED', demo: 'SIMULATED' },
   { name: 'HTTPS and secure WebSocket', plain: 'Protects traffic on the network. The configuration is provided but needs a deployed server.', live: 'NOT VERIFIED', demo: 'NOT VERIFIED' },

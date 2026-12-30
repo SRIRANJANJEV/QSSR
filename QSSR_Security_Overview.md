@@ -32,11 +32,27 @@ Primitives come from the `@noble/ciphers`, `@noble/curves` and `@noble/hashes` l
 | While a room is open | Never |
 |---|---|
 | Room ID, timing, capacity | Plaintext messages |
-| Display names, public keys, connection state, including people waiting to join | Private keys |
+| Display names, roles, public keys, connection state, including people waiting to join | Private keys |
 | Hash of each session token | Derived encryption keys |
 | Ciphertext, only while relaying it | |
 
 After expiry a hash of the room ID and basic timing stay for 10 minutes. Logs hold the last 500 operational entries in memory (they also go to the console or system journal), with masked IP addresses and room references. Memory-only storage reduces persistent data. It does not rule out traces in RAM, swap, backups of the machine or on participants' devices.
+
+## Incident timeline: tamper-evident, not tamper-proof
+
+Status: IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED. Our tests cover edits, removals, insertions, re-ordering and a dishonest creator.
+
+Each entry includes the SHA-256 hash of the previous one. The last hash is the **fingerprint**, and it is the same on every participant's screen.
+
+| Situation | Result |
+|---|---|
+| Someone edits, removes or re-orders entries in an exported file | The check fails |
+| Someone changes a file and recalculates every hash | The file is consistent, but its fingerprint differs from the one people noted |
+| The creator records something other than what the author sent | Members who received the original are warned |
+| The creator refuses to record an entry | The author sees that it was not confirmed. Others are not warned |
+| Nobody noted the fingerprint or kept another export | A rebuilt file cannot be told apart from the original |
+
+Times come from the creator's device, adjusted to the server's clock; they are not certified timestamps. Exporting creates a lasting copy on purpose: protect that file like any incident report. Whether this log meets a particular legal or regulatory duty has not been assessed.
 
 ## Controls
 

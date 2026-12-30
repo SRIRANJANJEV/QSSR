@@ -31,7 +31,9 @@ async function page(opts = {}) {
   const p = await ctx.newPage();
   p.setDefaultTimeout(15_000);
   p.on('pageerror', (e) => problems.push(`${p.url()}: ${e.message}`));
-  p.on('console', (m) => { if (m.type() === 'error' && !/status of (401|404|503)/.test(m.text())) problems.push(`${p.url()}: ${m.text()}`); });
+  // The restart check stops the backend on purpose while the dashboard keeps polling it.
+  const restarting = (m) => p.url().startsWith(ADMIN) && m.text().includes('ERR_CONNECTION_REFUSED');
+  p.on('console', (m) => { if (!restarting(m) && m.type() === 'error' && !/status of (401|404|503)/.test(m.text())) problems.push(`${p.url()}: ${m.text()}`); });
   return p;
 }
 const shot = (p, name) => p.screenshot({ path: `${SHOTS}/${name}.png` });
@@ -49,6 +51,7 @@ async function demoUser() {
   await p.goto(`${DEMO}/join`);
   for (const [id, title] of [['QS-0000-0000-0000-0000', 'Invalid room ID.'], ['QS-DEM0-EXP1-RED0-0002', 'Room expired.'], ['QS-DEM0-MAXX-R00M-0020', 'Room full.'], ['QS-DEM0-NETW-FA1T-0003', 'Connection failed.'], ['nonsense', 'Invalid room ID.']]) {
     await p.getByLabel('Display name').fill('Presenter');
+    await p.getByLabel('Your role').selectOption('SOC analyst');
     await p.getByLabel('Room ID', { exact: true }).fill(id);
     await p.getByRole('button', { name: 'Join secure room' }).click();
     await p.clock.runFor(600);
@@ -59,15 +62,18 @@ async function demoUser() {
   await p.getByRole('link', { name: 'CREATE SECURE ROOM' }).click();
   assert.equal(await p.getByLabel('Room lifetime').inputValue(), '300');
   assert.equal(await p.getByLabel('Maximum participants').inputValue(), '20');
+  await p.getByLabel(/Incident name/).fill('INC-1042 Ransomware triage');
+  await p.getByLabel('Severity').selectOption('Critical');
   await shot(p, 'create-room');
   await p.getByLabel('Display name').fill('Security Manager 1');
+  await p.getByLabel('Your role').selectOption('SOC analyst');
   await p.getByRole('button', { name: 'Create secure room' }).click();
   await p.clock.runFor(400);
   await text(p, 'Your room is open');
   await shot(p, 'room-created-demo');
   await p.getByRole('link', { name: 'Enter room' }).click();
   await p.clock.runFor(6000);
-  await text(p, 'External Specialist 2 wants to join');
+  await text(p, '(External specialist) wants to join');
   await shot(p, 'join-request-demo');
   await p.getByRole('button', { name: 'Accept External Specialist 2' }).click();
   await p.clock.runFor(42_000);
@@ -77,6 +83,13 @@ async function demoUser() {
   await text(p, 'Simulated, not encrypted');
   await shot(p, 'room-demo');
   ok('demo: create, 18 participants, simulated chat');
+  await p.getByRole('button', { name: /^Timeline/ }).click();
+  await text(p, 'Finance file server isolated');
+  await p.getByRole('button', { name: 'Decision' }).click();
+  await p.getByRole('textbox', { name: 'Timeline entry' }).fill('Keep payroll paused until the review is done.');
+  await p.getByRole('button', { name: 'Record entry' }).click();
+  await p.getByRole('region', { name: 'Recorded entries' }).getByText('Keep payroll paused').waitFor();
+  await shot(p, 'timeline-demo');
   await p.clock.runFor(228_000);
   await text(p, 'This room is about to close');
   await p.waitForTimeout(500); // real time for the progress bar transition
@@ -87,6 +100,7 @@ async function demoUser() {
   ok('demo: countdown, expiring warning, expired screen');
   await p.goto(`${DEMO}/join#QS-DEM0-SAFE-R00M-0001`);
   await p.getByLabel('Display name').fill('Guest');
+  await p.getByLabel('Your role').selectOption('SOC analyst');
   await p.getByRole('button', { name: 'Join secure room' }).click();
   await p.clock.runFor(600);
   await text(p, 'Waiting for the room creator');
@@ -125,6 +139,8 @@ async function live() {
   await shot(a, 'landing-live');
   await a.goto(`${LIVE}/create`);
   await a.getByLabel('Display name').fill('Sriranjan');
+  await a.getByLabel('Your role').selectOption('SOC analyst');
+  await a.getByLabel(/Incident name/).fill('INC-7 E2E-TITLE');
   await a.getByLabel('Room lifetime').selectOption('60');
   await a.getByRole('button', { name: 'Create secure room' }).click();
   const id = await a.getByTestId('room-id').innerText();
@@ -132,6 +148,7 @@ async function live() {
   await a.getByRole('link', { name: 'Enter room' }).click();
   await b.goto(`${LIVE}/join#${id}`);
   await b.getByLabel('Display name').fill('Saran');
+  await b.getByLabel('Your role').selectOption('SOC analyst');
   await b.getByRole('button', { name: 'Join secure room' }).click();
   await text(b, 'Waiting for the room creator');
   await a.getByRole('button', { name: 'Decline Saran' }).click();
@@ -149,6 +166,34 @@ async function live() {
   await b.getByRole('button', { name: 'Send' }).click();
   await text(a, 'Starting the memory capture');
   ok('live: create, join by invitation link, typing, encrypted chat both ways');
+  await a.locator('header').getByText('INC-7 E2E-TITLE').waitFor();
+  await b.locator('header').getByText('INC-7 E2E-TITLE').waitFor();
+  for (const x of [a, b]) await x.getByRole('button', { name: /^Timeline/ }).click();
+  for (const [x, kind, entry] of [[a, 'Decision', 'Isolate FS-02 now'], [b, 'Action', 'Memory capture started']]) {
+    await x.getByRole('button', { name: kind }).click();
+    await x.getByRole('textbox', { name: 'Timeline entry' }).fill(entry);
+    await x.getByRole('button', { name: 'Record entry' }).click();
+    for (const y of [a, b]) await y.getByRole('region', { name: 'Recorded entries' }).getByText(entry).waitFor();
+  }
+  const print = await b.getByTestId('fingerprint').innerText();
+  assert.equal(await a.getByTestId('fingerprint').innerText(), print);
+  const [download] = await Promise.all([b.waitForEvent('download'), b.getByRole('button', { name: 'Export' }).click()]);
+  const exported = fs.readFileSync(await download.path(), 'utf8');
+  await shot(a, 'timeline-live');
+  const v = await page();
+  await v.goto(`${LIVE}/verify`);
+  const give = (body) => v.getByLabel('Timeline file').setInputFiles({ name: 'timeline.json', mimeType: 'application/json', buffer: Buffer.from(body) });
+  await give(exported);
+  await text(v, 'Consistent, but not yet confirmed.');
+  await v.getByLabel('Fingerprint you noted').fill(print);
+  await text(v, 'Unchanged.');
+  await shot(v, 'verify-ok');
+  await give(exported.replace('Isolate FS-02 now', 'Leave FS-02 running'));
+  await text(v, 'The chain breaks at entry 1.');
+  await shot(v, 'verify-changed');
+  await v.close();
+  for (const x of [a, b]) await x.getByRole('button', { name: /^People/ }).click();
+  ok('live: shared timeline, same fingerprint, export verified, edited file detected');
   await a.getByRole('button', { name: /Saran/ }).click();
   await b.getByRole('button', { name: /Sriranjan/ }).click();
   assert.equal(await a.getByTestId('safety').innerText(), await b.getByTestId('safety').innerText());
@@ -167,7 +212,7 @@ async function live() {
   await text(adm, 'LIVE: measured on this server');
   await text(adm, '2 / 20');
   const seen = await adm.locator('body').innerText();
-  assert.ok(!seen.includes(id) && !seen.includes('FS-02') && !seen.includes('Saran'));
+  assert.ok(!seen.includes(id) && !seen.includes('FS-02') && !seen.includes('Saran') && !seen.includes('E2E-TITLE'));
   ok('live: admin sign-in; dashboard shows the room but no full ID, name or message');
 
   await a.getByText('This room is about to close').waitFor({ timeout: 40_000 });
@@ -176,6 +221,7 @@ async function live() {
   assert.ok(Math.abs(Date.now() - opened - 60_000) < 2500, 'expired on time');
   await b.goto(`${LIVE}/join#${id}`);
   await b.getByLabel('Display name').fill('Late');
+  await b.getByLabel('Your role').selectOption('SOC analyst');
   await b.getByRole('button', { name: 'Join secure room' }).click();
   await b.getByRole('alert').getByText('Room expired.').waitFor();
   ok('live: real 60 s expiry in both browsers, rejoin refused');
@@ -191,11 +237,12 @@ async function live() {
 
 async function phone() {
   const p = await page({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  for (const path of ['/', '/create', '/join', '/security']) { await p.goto(DEMO + path); await p.getByRole('heading', { level: 1 }).waitFor(); await noSideScroll(p, path); }
+  for (const path of ['/', '/create', '/join', '/security', '/verify']) { await p.goto(DEMO + path); await p.getByRole('heading', { level: 1 }).waitFor(); await noSideScroll(p, path); }
   await shot(p, 'phone-security');
   await p.goto(DEMO); await shot(p, 'phone-landing');
   await p.goto(`${DEMO}/create`);
   await p.getByLabel('Display name').fill('Phone');
+  await p.getByLabel('Your role').selectOption('SOC analyst');
   await p.getByRole('button', { name: 'Create secure room' }).click();
   await p.getByRole('link', { name: 'Enter room' }).click();
   await p.waitForTimeout(9500);
@@ -203,6 +250,10 @@ async function phone() {
   await shot(p, 'phone-room');
   await p.getByRole('button', { name: /show list/ }).click();
   await p.getByRole('heading', { name: 'Participants' }).waitFor();
+  await p.getByRole('button', { name: /^Timeline/ }).last().click();
+  await p.getByRole('textbox', { name: 'Timeline entry' }).waitFor();
+  await noSideScroll(p, 'timeline');
+  await shot(p, 'phone-timeline');
   await p.goto(`${DEMO}/admin.html?mode=demo`);
   for (const name of ['Active rooms', 'System monitoring', 'Server logs', 'Privacy architecture', 'Server settings']) {
     await p.getByRole('button', { name: 'Menu' }).click();

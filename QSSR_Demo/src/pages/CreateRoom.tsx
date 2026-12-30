@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { MAX_NAME_LENGTH, MAX_ROOM_CAPACITY } from '../../shared/protocol.js';
-import { Field, inputClass, useSubmit } from '../components/form.js';
+import { MAX_NAME_LENGTH, MAX_ROOM_CAPACITY, type Role } from '../../shared/protocol.js';
+import { MAX_TITLE, SEVERITIES } from '../services/timeline.js';
+import { Field, inputClass, RoleField, useSubmit } from '../components/form.js';
 import { Alert, Button } from '../components/ui.js';
 import { useRoom } from '../services/session.js';
 
@@ -12,21 +13,34 @@ export function CreateRoom() {
   const navigate = useNavigate();
   const { busy, error, run } = useSubmit();
   const [name, setName] = useState('');
+  const [role, setRole] = useState<Role | ''>('');
+  const [title, setTitle] = useState('');
+  const [severity, setSeverity] = useState('');
   const [lifetimeSec, setLifetime] = useState(300);
   const [max, setMax] = useState(MAX_ROOM_CAPACITY);
   if (state.phase === 'active' && !busy) return <Navigate to="/created" replace />;
 
   return (
     <div className="mx-auto max-w-lg px-4 py-12">
-      <h1 className="text-3xl font-semibold">Create a secure room</h1>
+      <h1 className="text-3xl font-semibold">Create an incident room</h1>
       <p className="mt-2 text-dim">The countdown starts as soon as the room is created and cannot be extended.</p>
       <form className="mt-8 space-y-6" onSubmit={(e) => {
         e.preventDefault();
-        void run(async () => { await service.create({ name: name.trim(), lifetimeSec, maxParticipants: max }); navigate('/created'); });
+        if (!role) return;
+        void run(async () => { await service.create({ name: name.trim(), role, title: title.trim(), severity, lifetimeSec, maxParticipants: max }); navigate('/created'); });
       }}>
+        <div className="grid gap-6 sm:grid-cols-[1fr_9rem]">
+          <Field label="Incident name (optional)" hint="Encrypted for the people you accept. The server never sees it.">
+            <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={MAX_TITLE} placeholder="INC-1042 Ransomware triage" autoComplete="off" autoFocus />
+          </Field>
+          <Field label="Severity">
+            <select className={inputClass} value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">Not set</option>{SEVERITIES.map((s) => <option key={s}>{s}</option>)}</select>
+          </Field>
+        </div>
         <Field label="Display name" hint="Shown to everyone in the room. The server can see it too.">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={MAX_NAME_LENGTH} pattern=".*\S.*" autoComplete="off" autoFocus />
+          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={MAX_NAME_LENGTH} pattern=".*\S.*" autoComplete="off" />
         </Field>
+        <RoleField value={role} onChange={setRole} />
         <Field label="Room lifetime">
           <select className={inputClass} value={lifetimeSec} onChange={(e) => setLifetime(Number(e.target.value))}>
             {LIFETIMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

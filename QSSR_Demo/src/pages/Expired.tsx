@@ -26,10 +26,11 @@ export function Expired() {
       <h2 className="mt-10 text-xl font-semibold">What was cleared</h2>
       <ul className="mt-3 list-disc space-y-2 pl-5 text-dim">
         {!others && <li>{mode === 'live' ? 'The server removed the room, its member list and its session tokens from memory.' : 'The simulated room and its participants were removed.'}</li>}
-        <li>This page dropped its messages{mode === 'live' ? ' and overwrote its private key' : ''}.</li>
+        <li>This page dropped its messages and timeline{mode === 'live' ? ' and overwrote its private key' : ''}.</li>
       </ul>
       <h2 className="mt-8 text-xl font-semibold">What this does not cover</h2>
       <ul className="mt-3 list-disc space-y-2 pl-5 text-dim">
+        <li>Timeline files that participants exported. Check one with <Link to="/verify" className="text-cyan underline underline-offset-4">Check an exported timeline</Link>.</li>
         <li>Screenshots, photos, copied text or notes made by participants.</li>
         <li>Traces a browser or operating system may keep in memory or swap. This is not forensic erasure.</li>
         {mode === 'live' && !others && <li>For 10 minutes the server keeps a hash of the room ID, a masked reference and the room's timing and size, to report that it expired.</li>}

@@ -56,6 +56,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Link to="/" aria-label="Quantum Shield Secure Room, home"><Brand /></Link>
           <div className="flex items-center gap-5">
             <NavLink to="/security" className={link}>Security</NavLink>
+            <NavLink to="/verify" className={(s) => cx(link(s), 'max-md:hidden')}>Check timeline</NavLink>
             {local && <a href={`${adminUrl}${mode === 'demo' ? '?mode=demo' : ''}`} className={cx(link({ isActive: false }), 'max-sm:hidden')}>Control center</a>}
             <ModeSwitch />
           </div>

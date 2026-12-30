@@ -1,4 +1,5 @@
-import type { CloseReason, ErrorCode, JoinRequest, PublicParticipant, RoomInfo } from '../../shared/protocol.js';
+import type { CloseReason, ErrorCode, JoinRequest, PublicParticipant, Role, RoomInfo } from '../../shared/protocol.js';
+import { exportTimeline, fingerprintOf, type EntryKind, type TimelineEntry, type TimelineHeader } from './timeline.js';
 
 export type Mode = 'demo' | 'live';
 
@@ -17,21 +18,26 @@ export interface RoomState {
   /** People asking to join. Only the room creator ever has any. */
   requests: JoinRequest[];
   messages: ChatMessage[];
+  /** Incident name and severity. Known to participants only; null until the creator's copy arrives. */
+  incident: TimelineHeader | null;
+  timeline: TimelineEntry[];
+  /** Set when the timeline we received contradicts itself or its author. */
+  timelineAlert: string | null;
   typing: string[];
   verified: string[];
   /** serverTime - localTime, so every client counts down to the same instant */
   clockOffset: number;
   closeReason: CloseReason | 'left' | 'session_lost' | null;
 }
-export interface CreateOptions { name: string; lifetimeSec: number; maxParticipants: number }
-export interface JoinOptions { name: string; roomId: string }
+export interface CreateOptions { name: string; role: Role; title: string; severity: string; lifetimeSec: number; maxParticipants: number }
+export interface JoinOptions { name: string; role: Role; roomId: string }
 
 export class ServiceError extends Error {
   constructor(readonly code: ErrorCode, message: string) { super(message); }
 }
 
 const EMPTY: RoomState = {
-  phase: 'idle', connection: 'connected', room: null, selfId: null, participants: [], requests: [], messages: [], typing: [], verified: [], clockOffset: 0, closeReason: null,
+  phase: 'idle', connection: 'connected', room: null, selfId: null, participants: [], requests: [], messages: [], incident: null, timeline: [], timelineAlert: null, typing: [], verified: [], clockOffset: 0, closeReason: null,
 };
 
 /** The UI talks only to this class. Demo and live modes are interchangeable implementations. */
@@ -47,6 +53,8 @@ export abstract class RoomService {
   abstract cancelJoin(): void;
   abstract decide(requestId: string, accept: boolean): Promise<void>;
   abstract send(text: string): Promise<void>;
+  /** Settles once the entry is part of the chain. */
+  abstract record(kind: EntryKind, text: string): Promise<void>;
   abstract setTyping(active: boolean): void;
   abstract leave(): void;
   abstract end(): Promise<void>;
@@ -59,6 +67,8 @@ export abstract class RoomService {
     const v = this.state.verified;
     this.patch({ verified: v.includes(id) ? v.filter((x) => x !== id) : [...v, id] });
   }
+  fingerprint() { const { incident, timeline } = this.state; return incident && fingerprintOf(incident, timeline); }
+  exportTimeline() { const { incident, timeline } = this.state; return incident && exportTimeline(incident, timeline); }
   reset() { this.state = EMPTY; this.emit(); }
 
   protected patch(p: Partial<RoomState>) { this.state = { ...this.state, ...p }; this.emit(); }

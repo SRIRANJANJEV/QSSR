@@ -2,7 +2,7 @@ import type http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
-import { CLOCK_SKEW_MS, MAX_NAME_LENGTH, ROOM_ID_PATTERN, type Ack, type ErrorCode, type IncomingEnvelope, type JoinRequest, type SessionGrant } from '../shared/protocol.js';
+import { CLOCK_SKEW_MS, MAX_NAME_LENGTH, ROLES, ROOM_ID_PATTERN, type Ack, type ErrorCode, type IncomingEnvelope, type JoinRequest, type Role, type SessionGrant } from '../shared/protocol.js';
 import type { Config } from './config.js';
 import { Counters, WindowLimiter } from './limits.js';
 import type { Logger } from './logger.js';
@@ -15,12 +15,13 @@ class Refusal extends Error { constructor(readonly code: ErrorCode, message: str
 
 const b64 = (bytes: number) => z.string().length(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/);
 const name = z.string().trim().min(1).max(MAX_NAME_LENGTH).regex(/^[^\p{C}<>]+$/u);
+const role = z.enum(ROLES);
 const roomId = z.string().regex(ROOM_ID_PATTERN);
 const publicKey = b64(32);
 
 const schemas = {
-  create: z.strictObject({ name, publicKey, lifetimeSec: z.number().int(), maxParticipants: z.number().int().min(2) }),
-  join: z.strictObject({ name, publicKey, roomId }),
+  create: z.strictObject({ name, role, publicKey, lifetimeSec: z.number().int(), maxParticipants: z.number().int().min(2) }),
+  join: z.strictObject({ name, role, publicKey, roomId }),
   resume: z.strictObject({ roomId, participantId: z.uuid(), sessionToken: z.string().length(32) }),
   decide: z.strictObject({ id: z.uuid(), accept: z.boolean() }),
   empty: z.strictObject({}),
@@ -66,7 +67,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
   });
 
   const hostOf = (room: Room) => [...room.participants.values()].find((p) => p.isHost);
-  const requestsOf = (room: Room): JoinRequest[] => [...room.pending.values()].map(({ id, name }) => ({ id, name }));
+  const requestsOf = (room: Room): JoinRequest[] => [...room.pending.values()].map(({ id, name, role }) => ({ id, name, role }));
   const toHost = (room: Room, event: string, payload: unknown) => {
     const host = hostOf(room);
     if (host?.socketId) io.to(host.socketId).emit(event, payload);
@@ -148,12 +149,12 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
     };
 
     /** `who` is the person entering, which for an accepted request is not the socket being handled. */
-    const enter = (who: Socket, room: Room, userName: string, key: string, isHost: boolean): SessionGrant => {
-      const { participant, token } = rooms.add(room, userName, key, isHost);
+    const enter = (who: Socket, room: Room, userName: string, userRole: Role, key: string, isHost: boolean): SessionGrant => {
+      const { participant, token } = rooms.add(room, userName, userRole, key, isHost);
       participant.socketId = who.id;
       who.data.roomId = room.id;
       who.data.participantId = participant.id;
-      who.to(room.id).emit('participant:joined', { id: participant.id, name: userName, publicKey: key, isHost, connected: true });
+      who.to(room.id).emit('participant:joined', { id: participant.id, name: userName, role: userRole, publicKey: key, isHost, connected: true });
       void who.join(room.id);
       return { selfId: participant.id, sessionToken: token, room: toRoomInfo(room), serverNow: Date.now() };
     };
@@ -166,7 +167,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       const room = rooms.create(p.maxParticipants, p.lifetimeSec);
       counters.roomsCreated++;
       logger.log('INFO', 'room_created', { room: room.ref });
-      return enter(socket, room, p.name, p.publicKey, true);
+      return enter(socket, room, p.name, p.role, p.publicKey, true);
     });
 
     on('room:join', schemas.join, (p) => {
@@ -182,9 +183,9 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       if (!hostOf(room)) throw new Refusal('NOT_ALLOWED', 'The room creator has left, so nobody can let you in.');
       if (room.pending.size >= MAX_PENDING) throw new Refusal('SERVER_BUSY', 'Too many people are waiting for this room. Try again shortly.');
       const id = randomUUID();
-      room.pending.set(id, { id, name: p.name, publicKey: p.publicKey, socketId: socket.id });
+      room.pending.set(id, { id, name: p.name, role: p.role, publicKey: p.publicKey, socketId: socket.id });
       socket.data.pending = { roomId: room.id, id };
-      toHost(room, 'join:request', { id, name: p.name } satisfies JoinRequest);
+      toHost(room, 'join:request', { id, name: p.name, role: p.role } satisfies JoinRequest);
       logger.log('INFO', 'join_requested', { room: room.ref, count: room.pending.size });
       return { waiting: true }; // the decision follows as a join:result event
     });
@@ -204,7 +205,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       if (room.participants.size >= room.maxParticipants) throw new Refusal('ROOM_FULL', 'This room is full.');
       room.pending.delete(req.id);
       who.data.pending = undefined;
-      who.emit('join:result', { ok: true, data: enter(who, room, req.name, req.publicKey, false) } satisfies Ack<SessionGrant>);
+      who.emit('join:result', { ok: true, data: enter(who, room, req.name, req.role, req.publicKey, false) } satisfies Ack<SessionGrant>);
       logger.log('INFO', 'participant_joined', { room: room.ref, count: room.participants.size });
       if (room.participants.size >= room.maxParticipants) for (const id of [...room.pending.keys()]) turnAway(room, id, 'ROOM_FULL', 'This room is full.');
       return {};

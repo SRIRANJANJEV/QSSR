@@ -31,7 +31,7 @@ The UI only calls `RoomService`. `LiveRoomService` uses the server and real cryp
 ## Room lifecycle
 
 1. **Create.** The server generates an 80-bit random ID and a deadline. The creator joins at once.
-2. **Join.** Client sends name, room ID and a fresh public key, then waits. The server holds the request outside the room and asks the creator, who accepts or declines. Capacity check and insertion are one synchronous step at acceptance, so the limit cannot be exceeded. If the creator leaves for good, waiting and new people are refused.
+2. **Join.** Client sends name, role, room ID and a fresh public key, then waits. The server holds the request outside the room and asks the creator, who accepts or declines. Capacity check and insertion are one synchronous step at acceptance, so the limit cannot be exceeded. If the creator leaves for good, waiting and new people are refused.
 3. **Collaborate.** Each message is encrypted once, and its key is wrapped for each recipient. The server passes on each recipient's part and keeps nothing.
 4. **Expire.** A timer closes the room, and every access also checks the deadline. Clients count down using the server's clock.
 5. **Clear.** The room object, members and token hashes are dropped. Clients drop messages and overwrite the private key where JavaScript allows.
@@ -40,6 +40,15 @@ For 10 minutes afterwards the server keeps a SHA-256 hash of the room ID, a mask
 
 A lost connection can resume within 20 seconds using a random session token. Messages sent meanwhile are not stored and are lost.
 
+## Incident rooms and timeline
+
+- **Incident name and severity** are optional. The creator's client sends them to each accepted person inside an encrypted message. The server never receives them. Names and roles are visible to the server.
+- **Timeline entries** are decisions, actions or findings that people choose to record. Chat is not recorded.
+- An author sends the entry, encrypted, to everyone. The creator's client gives it a number, a time and the hash of the previous entry, then sends the result to everyone. Each client checks the chain and compares the entry with what its author sent.
+- Newcomers receive the timeline so far, but no earlier chat. A member who was offline asks the creator's client for what is missing.
+- Any participant can export the timeline as a JSON file. `/verify` checks a file on the device without uploading it.
+- There is no file sharing.
+
 ## Socket events
 
 | Client to server | Purpose |
@@ -47,7 +56,7 @@ A lost connection can resume within 20 seconds using a random session token. Mes
 | `room:create`, `room:join`, `room:resume` | Enter a room |
 | `join:decide` | Accept or decline a waiting person (creator only) |
 | `room:leave`, `room:end` | Leave; end for everyone (creator only) |
-| `msg:send` | Encrypted envelope |
+| `msg:send` | Encrypted envelope: chat, timeline entry or catch-up request. The server cannot tell which |
 | `typing` | Typing indicator |
 
 Server to client: `join:request` and `join:withdrawn` (creator only), `join:result` (the waiting person), `participant:joined`, `participant:left`, `participant:presence`, `typing`, `msg:new`, `room:closed`.
@@ -67,6 +76,7 @@ Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryptio
 | User application, control center, demo mode | Implemented and verified |
 | Rooms, limits, expiry, admin API | Implemented and verified |
 | Creator approves each person | Implemented and verified |
+| Encrypted incident name, tamper-evident timeline | Implemented but not independently reviewed |
 | End-to-end encryption, safety numbers | Implemented but not independently reviewed |
 | Participants and server figures in demo mode | Simulated in demo |
 | Deployment on Linux with Nginx, HTTPS, firewall | Not verified (templates provided) |

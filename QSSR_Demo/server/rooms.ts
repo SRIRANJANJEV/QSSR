@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { EXPIRING_THRESHOLD_MS, formatRoomId, type AdminRoom, type CloseReason, type RoomInfo } from '../shared/protocol.js';
+import { EXPIRING_THRESHOLD_MS, formatRoomId, type AdminRoom, type CloseReason, type Role, type RoomInfo } from '../shared/protocol.js';
 
 export interface Participant {
-  id: string; name: string; publicKey: string; isHost: boolean;
+  id: string; name: string; role: Role; publicKey: string; isHost: boolean;
   tokenHash: string; socketId: string | null; lastSeq: number; graceTimer?: NodeJS.Timeout;
 }
 export interface Room {
@@ -10,7 +10,7 @@ export interface Room {
   participants: Map<string, Participant>; pending: Map<string, PendingJoin>; timer: NodeJS.Timeout;
 }
 /** Not a member: receives nothing from the room until the creator accepts. */
-export interface PendingJoin { id: string; name: string; publicKey: string; socketId: string }
+export interface PendingJoin { id: string; name: string; role: Role; publicKey: string; socketId: string }
 interface Tombstone { ref: string; reason: CloseReason; createdAt: number; expiresAt: number; closedAt: number; max: number }
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -44,9 +44,9 @@ export class RoomManager {
   }
   wasClosed(id: string): boolean { this.prune(); return this.tombstones.has(sha256(id)); }
 
-  add(room: Room, name: string, publicKey: string, isHost: boolean): { participant: Participant; token: string } {
+  add(room: Room, name: string, role: Role, publicKey: string, isHost: boolean): { participant: Participant; token: string } {
     const token = randomBytes(24).toString('base64url');
-    const participant: Participant = { id: randomUUID(), name, publicKey, isHost, tokenHash: sha256(token), socketId: null, lastSeq: 0 };
+    const participant: Participant = { id: randomUUID(), name, role, publicKey, isHost, tokenHash: sha256(token), socketId: null, lastSeq: 0 };
     room.participants.set(participant.id, participant);
     return { participant, token };
   }
@@ -98,6 +98,6 @@ export class RoomManager {
 export function toRoomInfo(room: Room): RoomInfo {
   return {
     id: room.id, createdAt: room.createdAt, expiresAt: room.expiresAt, maxParticipants: room.maxParticipants,
-    participants: [...room.participants.values()].map(({ id, name, publicKey, isHost, socketId }) => ({ id, name, publicKey, isHost, connected: socketId !== null })),
+    participants: [...room.participants.values()].map(({ id, name, role, publicKey, isHost, socketId }) => ({ id, name, role, publicKey, isHost, connected: socketId !== null })),
   };
 }

@@ -1,5 +1,6 @@
 import { createQssr } from '../server/app.js';
 import { loadConfig, type Config } from '../server/config.js';
+import type { CreateOptions, JoinOptions } from '../src/services/room-service.js';
 import { LiveRoomService } from '../src/services/live-room-service.js';
 
 process.env.QSSR_ENV_FILE = 'tests/none.env';
@@ -11,7 +12,12 @@ export async function startServer(over: Partial<Omit<Config, 'limits'>> & { limi
   const { port, adminPort } = await app.start();
   return { app, config, url: `http://127.0.0.1:${port}`, adminUrl: `http://127.0.0.1:${adminPort}` };
 }
-export const client = (url: string) => new LiveRoomService(url);
+/** The real client, with defaults for the details most tests do not care about. */
+class TestClient extends LiveRoomService {
+  override create(o: Partial<CreateOptions> & { name: string; lifetimeSec: number; maxParticipants: number }) { return super.create({ role: 'Incident lead', title: '', severity: '', ...o }); }
+  override join(o: Partial<JoinOptions> & { name: string; roomId: string }) { return super.join({ role: 'SOC analyst', ...o }); }
+}
+export const client = (url: string) => new TestClient(url);
 /** Makes a room creator accept everyone, for tests that are about something else. */
 export function acceptAll(host: LiveRoomService) {
   const seen = new Set<string>();

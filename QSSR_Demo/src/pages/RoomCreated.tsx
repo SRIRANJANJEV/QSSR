@@ -15,7 +15,8 @@ export function RoomCreated() {
     <div className="mx-auto max-w-2xl px-4 py-12">
       <h1 className="text-3xl font-semibold">Your room is open</h1>
       <p className="mt-2 text-dim">Share the invitation through a channel you already trust. Anyone who has it can ask to join, and you accept or decline each person.</p>
-      <Panel className="mt-8 p-6">
+      {state.incident?.title && <p className="mt-6 text-xl font-semibold wrap-anywhere">{state.incident.title}{state.incident.severity && <span className="ml-3 text-base font-normal text-dim">{state.incident.severity}</span>}</p>}
+      <Panel className="mt-6 p-6">
         <h2 className="text-sm text-dim">Room ID</h2>
         <p data-testid="room-id" className="mt-1 font-mono text-xl font-medium break-all text-cyan sm:text-[26px]">{id}</p>
         <h2 className="mt-5 text-sm text-dim">Invitation link</h2>

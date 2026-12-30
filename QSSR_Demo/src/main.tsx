@@ -10,6 +10,7 @@ import { Landing } from './pages/Landing.js';
 import { Room } from './pages/Room.js';
 import { RoomCreated } from './pages/RoomCreated.js';
 import { Security } from './pages/Security.js';
+import { VerifyTimeline } from './pages/VerifyTimeline.js';
 import { SessionProvider } from './services/session.js';
 
 createRoot(document.getElementById('root')!).render(
@@ -26,6 +27,7 @@ createRoot(document.getElementById('root')!).render(
                 <Route path="/join" element={<JoinRoom />} />
                 <Route path="/created" element={<RoomCreated />} />
                 <Route path="/security" element={<Security />} />
+                <Route path="/verify" element={<VerifyTimeline />} />
                 <Route path="/expired" element={<Expired />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

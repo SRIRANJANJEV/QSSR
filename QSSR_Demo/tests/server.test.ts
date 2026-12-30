@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { io } from 'socket.io-client';
 import type { IncomingEnvelope } from '../shared/protocol.js';
+import { append, verifyTimeline } from '../src/services/timeline.js';
 import { acceptAll, client, raw, startServer, texts, until, wait } from './helpers.js';
 
 let s: Awaited<ReturnType<typeof startServer>>;
@@ -157,9 +158,88 @@ test('the creator still sees requests after reconnecting', async (t) => {
   assert.equal(g.getState().participants.length, 2);
 });
 
+const hashes = (c: ReturnType<typeof client>) => c.getState().timeline.map((e) => e.hash);
+const incidentRoom = async () => { const h = acceptAll(client(s.url)); await h.create({ name: 'Lead', title: 'TITLE-CANARY', severity: 'Critical', lifetimeSec: 300, maxParticipants: 20 }); return h; };
+
+test('incident name and timeline reach every member encrypted, in one identical chain', async () => {
+  const h = await incidentRoom(), a = await guest(idOf(h), 'Ann'), b = await guest(idOf(h), 'Ben');
+  const wire: string[] = [];
+  raw(b).onAny((...x) => wire.push(JSON.stringify(x)));
+  await until(() => [a, b].every((c) => c.getState().incident?.title === 'TITLE-CANARY'));
+  assert.equal(h.getState().participants.find((p) => p.name === 'Ann')!.role, 'SOC analyst');
+  await Promise.all([h.record('Decision', 'ENTRY-CANARY one'), a.record('Action', 'ENTRY-CANARY two'), b.record('Finding', 'ENTRY-CANARY three')]);
+  await until(() => [h, a, b].every((c) => c.getState().timeline.length === 3));
+  assert.deepEqual(hashes(a), hashes(h));
+  assert.deepEqual(hashes(b), hashes(h));
+  assert.equal(a.fingerprint(), h.fingerprint());
+  assert.equal(h.getState().timeline.find((e) => e.text.endsWith('two'))!.author, 'Ann');
+  assert.ok([h, a, b].every((c) => c.getState().timelineAlert === null));
+  assert.ok(verifyTimeline(b.exportTimeline()!).ok);
+  assert.deepEqual(texts(a), [], 'entries are not chat messages');
+  const dump = wire.join() + JSON.stringify(s.app.logger.recent()) + JSON.stringify(s.app.rooms.adminList());
+  assert.ok(wire.length > 0 && !dump.includes('TITLE-CANARY') && !dump.includes('ENTRY-CANARY'));
+  // Someone who joins later gets the whole timeline, but no earlier chat.
+  await h.send('earlier chat');
+  const late = await guest(idOf(h), 'Late');
+  await until(() => late.getState().timeline.length === 3);
+  assert.deepEqual(hashes(late), hashes(h));
+  assert.deepEqual(texts(late), []);
+  h.leave();
+  await until(() => a.getState().participants.every((p) => !p.isHost));
+  await assert.rejects(a.record('Action', 'too late'), code('NOT_RECORDED'));
+  assert.ok(verifyTimeline(a.exportTimeline()!).ok, 'members can still export');
+  a.leave();
+  assert.equal(a.getState().timeline.length, 0);
+  b.leave(); late.leave();
+});
+
+test('members notice when the creator alters, rewrites or breaks the timeline', async () => {
+  type Inner = { commit: (id: string, from: string, kind: string, text: string) => void; transmit: (p: object, to: object[]) => Promise<unknown> };
+  const h = await incidentRoom(), a = await guest(idOf(h), 'Ann'), b = await guest(idOf(h), 'Ben');
+  await until(() => [a, b].every((c) => c.getState().incident));
+  const inner = h as unknown as Inner, honest = inner.commit.bind(h);
+  await a.record('Finding', 'true text');
+  inner.commit = (id, from, kind, text) => honest(id, from, kind, `${text} (altered)`);
+  await a.record('Finding', 'second');
+  await until(() => [a, b].every((c) => /Entry 2 differs/.test(c.getState().timelineAlert ?? '')));
+  const c = await guest(idOf(h), 'Cara');
+  await until(() => c.getState().timeline.length === 2);
+  const { incident, timeline } = h.getState(), others = h.getState().participants.slice(1);
+  await inner.transmit({ t: 'entries', header: incident, entries: [append(incident!, [], { ...timeline[0], text: 'rewritten' })] }, others);
+  await until(() => /sent again with different content/.test(c.getState().timelineAlert ?? ''));
+  await inner.transmit({ t: 'entries', header: incident, entries: [{ ...timeline[1], index: 2 }] }, others);
+  await until(() => /does not fit the chain/.test(c.getState().timelineAlert ?? ''));
+  assert.equal(c.getState().timeline.length, 2);
+  // An ordinary member cannot write entries directly.
+  await (a as unknown as Inner).transmit({ t: 'entries', header: incident, entries: [append(incident!, timeline, { ...timeline[0], text: 'forged' })] }, b.getState().participants.filter((p) => p.name === 'Ben'));
+  await until(() => /Ann failed verification/.test(b.getState().messages.at(-1)?.text ?? ''));
+  assert.equal(b.getState().timeline.length, 2);
+  [h, a, b, c].forEach((x) => x.leave());
+});
+
+test('a member who was offline catches up on missed entries; long timelines arrive in full', async (t) => {
+  const r = await startServer({ resumeGraceMs: 8000, limits: { messagesPer10Sec: 1000 } });
+  t.after(() => r.app.stop());
+  const h = acceptAll(client(r.url)), a = client(r.url);
+  await h.create({ name: 'Lead', lifetimeSec: 300, maxParticipants: 5 });
+  await a.join({ name: 'Ann', roomId: idOf(h) });
+  await until(() => a.getState().incident !== null);
+  raw(a).io.engine.close();
+  await until(() => h.getState().participants.some((p) => !p.connected));
+  for (let i = 0; i < 40; i++) await h.record('Action', `${i} ${'漢'.repeat(490)}`);
+  await until(() => a.getState().timeline.length === 40, 8000);
+  assert.equal(a.fingerprint(), h.fingerprint());
+  const late = client(r.url);
+  await late.join({ name: 'Late', roomId: idOf(h) });
+  await until(() => late.getState().timeline.length === 40);
+  assert.equal(late.fingerprint(), h.fingerprint());
+  assert.equal(late.getState().timelineAlert, null);
+});
+
 test('hostile client: replay, stale time, malformed, non-member, oversized', async () => {
   const h = await host(), g = await guest(idOf(h));
   await until(() => h.getState().participants.length === 2);
+  await until(() => g.getState().incident !== null); // the creator's automatic welcome has arrived
   const seen: IncomingEnvelope[] = [];
   raw(g).on('msg:new', (e) => seen.push(e));
   await h.send('one');
@@ -172,6 +252,8 @@ test('hostile client: replay, stale time, malformed, non-member, oversized', asy
   assert.equal(await send({ ...env, seq: 51, extra: 1 }), 'INVALID_PAYLOAD');
   assert.equal(await send({ ...env, seq: 52, ct: 'A'.repeat(40_000) }), 'INVALID_PAYLOAD');
   assert.equal(await send(null as never), 'INVALID_PAYLOAD');
+  const badRole = await raw(g).timeout(3000).emitWithAck('room:join', { name: 'x', role: 'Administrator', publicKey: 'A'.repeat(43) + '=', roomId: idOf(h) });
+  assert.equal(badRole.error.code, 'INVALID_PAYLOAD');
   // A replay that a malicious server forwards anyway is caught by the recipient.
   const mine = raw(g);
   (mine as unknown as { emitReserved: unknown; listeners: (e: string) => ((x: unknown) => void)[] }).listeners('msg:new')[0](seen[0]);

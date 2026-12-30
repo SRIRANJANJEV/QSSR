@@ -6,6 +6,10 @@ export const MAX_MESSAGE_CHARS = 2000;
 export const EXPIRING_THRESHOLD_MS = 30_000;
 export const CLOCK_SKEW_MS = 30_000;
 
+/** Chosen by each person and confirmed by the creator on acceptance. A label, not a permission. */
+export const ROLES = ['Incident lead', 'SOC analyst', 'Incident responder', 'Forensic investigator', 'Security manager', 'Technical lead', 'Legal', 'External specialist', 'Other'] as const;
+export type Role = (typeof ROLES)[number];
+
 /** Crockford-style alphabet: no I, L, O or U, so IDs survive being read aloud. */
 export const ID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export const ROOM_ID_PATTERN = /^QS(-[0-9A-HJKMNP-TV-Z]{4}){4}$/;
@@ -25,7 +29,7 @@ export function normalizeRoomId(input: string): string {
 export type ErrorCode =
   | 'INVALID_ROOM' | 'ROOM_EXPIRED' | 'ROOM_FULL' | 'RATE_LIMITED' | 'INVALID_PAYLOAD'
   | 'NOT_A_MEMBER' | 'REPLAY_REJECTED' | 'SERVER_BUSY' | 'NOT_ALLOWED' | 'JOIN_DECLINED'
-  | 'CONNECTION_FAILED' | 'CANCELLED'; // these two are raised by the client only
+  | 'CONNECTION_FAILED' | 'CANCELLED' | 'NOT_RECORDED'; // these three are raised by the client only
 
 export type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCode; message: string } };
 
@@ -34,6 +38,7 @@ export type CloseReason = 'expired' | 'ended_by_host' | 'ended_by_admin' | 'serv
 export interface PublicParticipant {
   id: string;
   name: string;
+  role: Role;
   publicKey: string; // base64 X25519 public key
   isHost: boolean;
   connected: boolean;
@@ -48,7 +53,7 @@ export interface RoomInfo {
 }
 
 /** Someone waiting for the room creator's decision. Sent to the creator only. */
-export interface JoinRequest { id: string; name: string }
+export interface JoinRequest { id: string; name: string; role: Role }
 
 export interface SessionGrant {
   selfId: string;
