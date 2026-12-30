@@ -134,23 +134,28 @@ if [ "$FIREWALL" = 1 ]; then
   ufw allow 80/tcp >/dev/null
   ufw allow 443/tcp >/dev/null
   ufw --force enable >/dev/null
+  systemctl enable -q --now ufw # otherwise the service only becomes active after a reboot
 fi
 
 say 'Checking'
 extra=(); [ "$SELF_SIGNED" = 0 ] || extra=(--cacert "$CERT/fullchain.pem")
-ready=0
-for _ in $(seq 1 30); do
-  if curl -fsS "${extra[@]}" --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep '"service":"qssr"' >/dev/null; then ready=1; break; fi
-  sleep 1
-done
-if [ "$ready" = 0 ]; then
+answers() {
+  local _
+  for _ in $(seq 1 45); do
+    if curl -fsS "${extra[@]}" --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep '"service":"qssr"' >/dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+if ! answers; then
   journalctl -u qssr -n 20 --no-pager >&2 || true
-  if [ -d "$APP.previous" ]; then
-    systemctl stop qssr || true
-    rm -rf "$APP.failed" && mv "$APP" "$APP.failed" && mv "$APP.previous" "$APP" && systemctl restart qssr
-    fail 'the new version did not start. The previous version is running again.'
-  fi
-  fail 'QSSR did not start. The log above says why.'
+  [ -d "$APP.previous" ] || fail 'QSSR did not start. The log above says why.'
+  systemctl stop qssr || true
+  rm -rf "$APP.failed" && mv "$APP" "$APP.failed" && mv "$APP.previous" "$APP"
+  systemctl reset-failed qssr || true
+  systemctl restart qssr || true
+  if answers; then fail 'the new version did not start (the log above says why). The previous version is running again.'; fi
+  fail "neither the new nor the previous version starts. The log above is from the new one, in $APP.failed."
 fi
 echo 'QSSR answers over HTTPS on this server.'
 

@@ -100,6 +100,6 @@ It installs Node.js, Nginx, a Let's Encrypt certificate that renews itself, the 
 - The timeline is lost when the room closes unless someone exports it. It holds up to 200 entries.
 - Roles are labels that people choose. They grant no permissions.
 - 20 participants passed a load test on one development PC (6,118 of 6,118 deliveries, median delay 27 ms). The Pentium server has not been benchmarked.
-- The installer, HTTPS, Nginx, systemd and the firewall have not been verified yet.
+- The installer was verified on a virtual Debian 12 server with 4 GB of memory: HTTPS, firewall, reboot, crash recovery, update and undoing a broken update. It used a test certificate; obtaining a real Let's Encrypt certificate and reaching the server from the Internet still need a real domain.
 - Refreshing the page drops the private key, so you leave the room and must ask to join again. A creator who refreshes loses the creator role.
 - Rooms do not survive a server restart. This is intended.

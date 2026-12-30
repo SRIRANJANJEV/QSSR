@@ -69,9 +69,12 @@ export class Metrics {
 
     if (process.platform !== 'linux') { this.firewall = { state: 'unknown', detail: 'Firewall check is only supported on Linux' }; return; }
     execFile('systemctl', ['is-active', 'ufw'], { timeout: 3000 }, (_e, out) => {
-      this.firewall = String(out).trim() === 'active'
-        ? { state: 'online', detail: 'ufw service is active (rules are not inspected)' }
-        : { state: 'offline', detail: 'ufw service is not active' };
+      if (String(out).trim() === 'active') { this.firewall = { state: 'online', detail: 'ufw service is active (rules are not inspected)' }; return; }
+      let enabled = false;
+      try { enabled = /^ENABLED=yes/m.test(fs.readFileSync('/etc/ufw/ufw.conf', 'utf8')); } catch { /* ufw is not installed */ }
+      this.firewall = enabled
+        ? { state: 'unknown', detail: 'ufw is enabled in its settings, but its service is not running. Check with: sudo ufw status' }
+        : { state: 'offline', detail: 'ufw is not active' };
     });
   }
 

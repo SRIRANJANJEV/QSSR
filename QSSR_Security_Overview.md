@@ -11,7 +11,7 @@ QSSR has had no independent audit or penetration test. It is not production-read
 | 1. Message encryption | AES-256-GCM, new random key and nonce per message | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
 | 2. Key agreement | X25519: an identity key per room session plus message keys replaced every minute, then HKDF-SHA256 | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
 | 3. Identity authentication | Team accounts with passkeys; manual comparison of safety numbers | Passkeys: IMPLEMENTED AND VERIFIED. Safety numbers: IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED. Company SSO: PLANNED |
-| 4. Transport encryption | HTTPS and WSS through Nginx | NOT VERIFIED (configuration only) |
+| 4. Transport encryption | HTTPS and WSS through Nginx | IMPLEMENTED AND VERIFIED on a virtual Debian 12 server with a test certificate. A real domain and Let's Encrypt certificate: NOT VERIFIED |
 | 5. Server-side retention | Rooms in memory only, removed at expiry, no message store. Team accounts are kept on disk | IMPLEMENTED AND VERIFIED |
 
 Demo mode performs no encryption: its messaging is SIMULATED IN DEMO.
@@ -95,7 +95,7 @@ Times come from the host's device, adjusted to the server's clock; they are not 
 
 | Threat | Mitigation | What remains |
 |---|---|---|
-| Network interception | End-to-end encryption; HTTPS/WSS on deployment | Metadata such as timing and size. HTTPS not yet verified. Over plain HTTP an attacker could alter the page itself |
+| Network interception | End-to-end encryption; HTTPS/WSS on deployment | Metadata such as timing and size. Over plain HTTP an attacker could alter the page itself |
 | Unauthorized room access | 80-bit random ID, creator approval, passkey sign-in, visible guest label, capacity limit, join rate limit | A creator can still accept a guest who poses as a colleague. `SIGN_IN=required` refuses guests |
 | Replay attacks | Sequence and timestamp checks on both sides | The server can still drop or delay messages |
 | Event flooding | Rate and connection limits | Large distributed attacks need protection in front of the server |
@@ -120,7 +120,7 @@ QSSR is **not** quantum-proof.
 
 ## Before real use
 
-1. Deploy and verify HTTPS.
+1. Install on the real server and verify it from the Internet.
 2. Independent review of `crypto.ts` and the protocol.
 3. Penetration test of the backend and control center.
 4. Test passkeys on the team's real devices, and decide whether guests are allowed.

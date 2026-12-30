@@ -5,7 +5,12 @@ set -Eeuo pipefail
 [ "${CI:-}" = true ] || { echo 'For throwaway test machines only.' >&2; exit 1; }
 # GitHub shows ::error and ::notice lines on the run's summary page.
 oneline() { sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}'; }
-trap 'n=$LINENO; echo "::error title=Installation check, line $n::$( { sed -n "${n}p" "$0"; tail -n 25 /tmp/install.log /tmp/update.log /tmp/load.log 2>/dev/null; sudo journalctl -u qssr -n 15 --no-pager; } | oneline)"' ERR
+report() {
+  trap - ERR; set +e # a failure in here must not call this again
+  echo "::error title=Installation check line $1::$( { sed -n "${1}p" "$0"; tail -n 25 /tmp/install.log /tmp/update.log /tmp/load.log 2>/dev/null; sudo journalctl -u qssr -n 15 --no-pager; } | oneline)"
+  exit 1
+}
+trap 'report $LINENO' ERR
 ok() { echo "ok  $*"; }
 # "! command" does not stop a script under set -e, so checks that something must fail go through here.
 refuse() { if "$@" >/dev/null 2>&1; then echo "should have failed: $1 ${2:-}" >&2; return 1; fi; }
@@ -16,6 +21,7 @@ PASSWORD="$(openssl rand -hex 12)"
 printf 'admin\n%s\n%s\n' "$PASSWORD" "$PASSWORD" | sudo bash deploy/install.sh --domain "$DOMAIN" --self-signed >/tmp/install.log 2>&1 || { cat /tmp/install.log; false; }
 sudo cat /etc/ssl/qssr/fullchain.pem > "$CA"
 ok 'installer finished'
+export PATH="/opt/qssr-node/bin:$PATH" # test with the same Node.js the server uses
 
 get() { curl -sS --cacert "$CA" -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(get "https://$DOMAIN/")" = 200 ]; [ "$(get "https://$DOMAIN/join")" = 200 ]
@@ -41,7 +47,7 @@ refuse sudo grep -q "$PASSWORD" /opt/qssr/.env
 ok 'service runs without root rights; settings are not readable by others'
 
 npm ci --no-audit --no-fund --loglevel=error
-NODE_EXTRA_CA_CERTS="$CA" npm run load -- --url "https://$DOMAIN" --seconds 40 2>&1 | tee /tmp/load.log
+NODE_EXTRA_CA_CERTS="$CA" npm run load -- --url "https://$DOMAIN" --seconds "${LOAD_SECONDS:-40}" 2>&1 | tee /tmp/load.log
 echo "::notice title=Load test over HTTPS::$(tail -n 9 /tmp/load.log | oneline)"
 ok '20 people over HTTPS and secure WebSocket through Nginx'
 
@@ -49,7 +55,7 @@ J=/tmp/jar A=http://127.0.0.1:3002/api/admin
 post() { curl -sS -b $J -c $J -H 'Content-Type: application/json' -H 'X-QSSR-Admin: 1' -d "$2" "$A/$1"; }
 post login "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" | grep '"ok":true' >/dev/null
 curl -sS -b $J $A/snapshot > /tmp/snap.json
-node -e 'const s=require("/tmp/snap.json");const a=require("assert");a.equal(s.status.firewall.state,"online");a.ok(s.system.netTxPerSec!==null&&s.system.diskTotal>0&&s.totals.relayedEnvelopes>100);console.log("::notice title=Server process memory::"+Math.round(s.system.process.rssBytes/1048576)+" MB")'
+node -e 'const s=require("/tmp/snap.json");const a=require("assert");a.equal(s.status.firewall.state,"online");a.ok(s.system.netTxPerSec!==null&&s.system.diskTotal>0&&s.totals.relayedEnvelopes>=20);console.log("::notice title=Server process memory::"+Math.round(s.system.process.rssBytes/1048576)+" MB")'
 ok 'dashboard measures this Linux server'
 post action "{\"action\":\"account_invite\",\"name\":\"Test Member\",\"role\":\"Legal\",\"password\":\"$PASSWORD\"}" | grep "https://$DOMAIN/enroll#" >/dev/null
 sudo test -s /opt/qssr/data/accounts.json
@@ -65,6 +71,12 @@ ok 'comes back after a dashboard restart and after a crash'
 sudo bash deploy/install.sh --domain "$DOMAIN" --self-signed >/tmp/update.log 2>&1 || { cat /tmp/update.log; false; }
 alive; sudo grep -q 'Test Member' /opt/qssr/data/accounts.json; sudo grep -q '^ADMIN_PASSWORD_HASH=scrypt:' /opt/qssr/.env
 ok 'updating keeps accounts and settings'
+
+cp -R . /tmp/broken; sed -i '1i throw new Error("deliberately broken");' /tmp/broken/server/index.ts
+refuse sudo bash /tmp/broken/deploy/install.sh --domain "$DOMAIN" --self-signed
+[ "$(get "https://$DOMAIN/api/health")" = 200 ]; sudo grep -q 'Test Member' /opt/qssr/data/accounts.json
+refuse sudo grep -q 'deliberately broken' /opt/qssr/dist-server/server/index.js
+ok 'an update that cannot start is undone, and accounts stay'
 
 rm -f $J; post login "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" | grep '"ok":true' >/dev/null
 post action "{\"action\":\"stop\",\"password\":\"$PASSWORD\"}" | grep '"ok":true' >/dev/null

@@ -86,7 +86,8 @@ Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryptio
 | Encrypted incident name, tamper-evident timeline | Implemented but not independently reviewed |
 | End-to-end encryption, safety numbers | Implemented but not independently reviewed |
 | Participants and server figures in demo mode | Simulated in demo |
-| Deployment on Linux with Nginx, HTTPS, firewall | Not verified (installer and automatic checks provided) |
+| Installation on Linux with Nginx, HTTPS, firewall | Implemented and verified on a virtual Debian 12 server with a test certificate |
+| Real domain with a Let's Encrypt certificate | Not verified |
 | Capacity on the target hardware | Not verified |
 | Team accounts with passkeys | Implemented and verified (with a virtual authenticator in Chrome) |
 | Key rotation inside a room | Implemented but not independently reviewed |

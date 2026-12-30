@@ -16,7 +16,7 @@ export const FEATURES: { name: string; plain: string; live: FeatureStatus; demo:
   { name: 'Tamper-evident incident timeline', plain: 'Each entry is chained to the one before, so later changes can be detected by comparing fingerprints. They cannot be prevented.', live: 'UNREVIEWED', demo: 'SIMULATED' },
   { name: 'Replay protection', plain: 'Copied or out-of-date messages are rejected using sequence numbers and timestamps.', live: 'VERIFIED', demo: 'SIMULATED' },
   { name: 'Rate and size limits', plain: 'Floods, oversized messages and malformed requests are refused.', live: 'VERIFIED', demo: 'SIMULATED' },
-  { name: 'HTTPS and secure WebSocket', plain: 'Protects traffic on the network. The configuration is provided but needs a deployed server.', live: 'NOT VERIFIED', demo: 'NOT VERIFIED' },
+  { name: 'HTTPS and secure WebSocket', plain: 'An installed server protects all traffic this way. A local test on one computer uses plain HTTP.', live: 'VERIFIED', demo: 'NOT VERIFIED' },
   { name: 'Team sign-in with passkeys', plain: 'Invited members sign in with a passkey that is separate from company accounts. Everyone else is shown as a guest.', live: 'VERIFIED', demo: 'SIMULATED' },
   { name: 'Company sign-in (SSO)', plain: 'Connecting to an organization\'s own login system. Deliberately separate today.', live: 'PLANNED', demo: 'PLANNED' },
   { name: 'Key rotation (forward secrecy)', plain: 'Message keys are replaced every minute and old ones erased, so stolen keys do not open earlier messages.', live: 'UNREVIEWED', demo: 'PLANNED' },
