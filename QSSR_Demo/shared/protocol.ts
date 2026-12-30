@@ -29,11 +29,12 @@ export function normalizeRoomId(input: string): string {
 export type ErrorCode =
   | 'INVALID_ROOM' | 'ROOM_EXPIRED' | 'ROOM_FULL' | 'RATE_LIMITED' | 'INVALID_PAYLOAD'
   | 'NOT_A_MEMBER' | 'REPLAY_REJECTED' | 'SERVER_BUSY' | 'NOT_ALLOWED' | 'JOIN_DECLINED'
+  | 'SIGN_IN_REQUIRED'
   | 'CONNECTION_FAILED' | 'CANCELLED' | 'NOT_RECORDED'; // these three are raised by the client only
 
 export type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: ErrorCode; message: string } };
 
-export type CloseReason = 'expired' | 'ended_by_host' | 'ended_by_admin' | 'server_shutdown';
+export type CloseReason = 'expired' | 'ended_by_host' | 'ended_by_admin' | 'server_shutdown' | 'access_revoked';
 
 export interface PublicParticipant {
   id: string;
@@ -41,6 +42,8 @@ export interface PublicParticipant {
   role: Role;
   publicKey: string; // base64 X25519 public key
   isHost: boolean;
+  /** Signed in with a team passkey. The server vouches for this; guests chose their own name. */
+  member: boolean;
   connected: boolean;
 }
 
@@ -53,7 +56,7 @@ export interface RoomInfo {
 }
 
 /** Someone waiting for the room creator's decision. Sent to the creator only. */
-export interface JoinRequest { id: string; name: string; role: Role }
+export interface JoinRequest { id: string; name: string; role: Role; member: boolean }
 
 export interface SessionGrant {
   selfId: string;
@@ -65,7 +68,7 @@ export interface SessionGrant {
 }
 
 /** The message body encrypted once; its random key wrapped separately for every recipient. */
-export interface WrappedKey { n: string; k: string }
+export interface WrappedKey { n: string; k: string; /** message key epochs of sender and recipient; 0 = identity key */ s: number; r: number }
 export interface OutgoingEnvelope {
   seq: number; ts: number; nonce: string; ct: string;
   wraps: Record<string, WrappedKey>;
@@ -76,9 +79,13 @@ export interface IncomingEnvelope {
 
 export interface ServerLimits { lifetimesSec: number[]; maxCapacity: number }
 
+export interface MemberSession { account: { name: string; role: Role } | null; required: boolean }
+
 /* ---------- Admin API ---------- */
 export type LogLevel = 'INFO' | 'WARNING' | 'SECURITY' | 'ERROR';
 export interface LogEntry { id: number; at: number; level: LogLevel; event: string; detail: string }
+
+export interface AccountInfo { id: string; name: string; role: Role; createdAt: number; status: 'active' | 'invited' | 'link_expired' }
 
 export type Health = 'online' | 'offline' | 'unknown' | 'not_configured';
 export interface StatusItem { state: Health; detail: string }
@@ -105,7 +112,7 @@ export interface AdminSnapshot {
   };
   rooms: AdminRoom[];
   totals: { activeRooms: number; participants: number; sockets: number; relayedEnvelopes: number; roomsCreated: number; roomsClosed: number };
-  security: { rateLimited: number; invalidRequests: number; rejectedConnections: number; failedAdminLogins: number; connectionErrors: number; replaysRejected: number; failedJoins: number };
+  security: { rateLimited: number; invalidRequests: number; rejectedConnections: number; failedAdminLogins: number; failedSignIns: number; connectionErrors: number; replaysRejected: number; failedJoins: number };
   network: { publicPort: number; adminBind: string; publicUrl: string | null; websocketClients: number; pollingClients: number; interfaces: { name: string; address: string; family: string }[] };
   settings: { key: string; value: string; reloadable: boolean }[];
 }

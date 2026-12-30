@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { MAX_ROOM_CAPACITY } from '../shared/protocol.js';
 
@@ -9,6 +10,7 @@ export interface Limits {
   joinPerMinutePerIp: number;
   messagesPer10Sec: number;
   maxEnvelopeBytes: number;
+  signInPerMinutePerIp: number;
 }
 
 export interface Config {
@@ -25,6 +27,8 @@ export interface Config {
   lifetimesSec: number[];
   maxCapacity: number;
   resumeGraceMs: number;
+  signInRequired: boolean;
+  accountsFile: string;
   limits: Limits;
 }
 
@@ -41,6 +45,12 @@ const int = (v: string | undefined, fallback: number, min: number, max: number) 
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`Configuration value "${v}" must be a whole number from ${min} to ${max}`);
   return n;
 };
+/** A typing mistake must stop the server, not silently turn a protection off. */
+const oneOf = (v: string | undefined, allowed: string[]) => {
+  const x = v?.trim() || allowed[0];
+  if (!allowed.includes(x)) throw new Error(`Configuration value "${x}" must be one of: ${allowed.join(', ')}`);
+  return x;
+};
 const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 function limitsFrom(env: Record<string, string | undefined>): Limits {
@@ -51,6 +61,7 @@ function limitsFrom(env: Record<string, string | undefined>): Limits {
     joinPerMinutePerIp: int(env.JOIN_PER_MINUTE_PER_IP, 40, 1, 1000),
     messagesPer10Sec: int(env.MESSAGES_PER_10_SEC, 20, 1, 1000),
     maxEnvelopeBytes: int(env.MAX_ENVELOPE_BYTES, 32_768, 1024, 60_000),
+    signInPerMinutePerIp: int(env.SIGN_IN_PER_MINUTE_PER_IP, 40, 1, 1000),
   };
 }
 
@@ -70,6 +81,8 @@ export function loadConfig(): Config {
     lifetimesSec: [60, 300, 600, 900, 1800, 3600],
     maxCapacity: MAX_ROOM_CAPACITY,
     resumeGraceMs: 20_000,
+    signInRequired: oneOf(env.SIGN_IN, ['optional', 'required']) === 'required',
+    accountsFile: path.resolve(env.DATA_DIR || 'data', 'accounts.json'),
     limits: limitsFrom(env),
   };
 }

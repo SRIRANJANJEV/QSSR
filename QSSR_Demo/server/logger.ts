@@ -4,7 +4,7 @@ import type { LogEntry, LogLevel } from '../shared/protocol.js';
  * Operational log. Only these fields can ever be logged; message bodies, envelopes, keys, tokens,
  * display names and full room IDs have no field to go in.
  */
-export interface LogFields { room?: string; ip?: string; code?: string; count?: number; reason?: string }
+export interface LogFields { room?: string; ip?: string; code?: string; count?: number; reason?: string; account?: string }
 
 export class Logger {
   private entries: LogEntry[] = [];
@@ -15,6 +15,7 @@ export class Logger {
     const parts: string[] = [];
     if (fields.room) parts.push(`room=${fields.room}`);
     if (fields.ip) parts.push(`ip=${maskIp(fields.ip)}`);
+    if (fields.account) parts.push(`account=${fields.account}`);
     if (fields.code) parts.push(`code=${fields.code}`);
     if (fields.reason) parts.push(`reason=${fields.reason}`);
     if (fields.count !== undefined) parts.push(`count=${fields.count}`);

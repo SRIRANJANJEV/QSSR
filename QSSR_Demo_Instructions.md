@@ -34,6 +34,8 @@ Run `npm start` and open http://localhost:3001 in two windows, one of them priva
    - Open **Timeline** in both windows and record an entry in each. The fingerprints match. Copy the fingerprint and press **Export**.
    - Open **Check timeline**, choose the file and paste the fingerprint: "Unchanged". Then change one word in the file with Notepad and check it again: the check fails. "We can't stop someone editing a file, but we can prove that it was edited."
 4. Click the other participant in both windows. The safety numbers match. "This is how people detect a swapped key."
+   - Optional: before the demo, invite yourself under **Team accounts** in the control center and create a passkey. In the room, one person then shows as "Team member" and the other as "Guest".
+   - After a minute, the People panel shows that the encryption keys were renewed.
 5. Open http://localhost:3002 and sign in. The room is there; its content is not.
 6. End the room from the control center, or let it expire. Try to join again: "Room expired".
 

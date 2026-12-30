@@ -23,6 +23,8 @@ export interface RoomState {
   timeline: TimelineEntry[];
   /** Set when the timeline we received contradicts itself or its author. */
   timelineAlert: string | null;
+  /** How often this device has replaced its message key in this room. */
+  keyChanges: number;
   typing: string[];
   verified: string[];
   /** serverTime - localTime, so every client counts down to the same instant */
@@ -37,7 +39,7 @@ export class ServiceError extends Error {
 }
 
 const EMPTY: RoomState = {
-  phase: 'idle', connection: 'connected', room: null, selfId: null, participants: [], requests: [], messages: [], incident: null, timeline: [], timelineAlert: null, typing: [], verified: [], clockOffset: 0, closeReason: null,
+  phase: 'idle', connection: 'connected', room: null, selfId: null, participants: [], requests: [], messages: [], incident: null, timeline: [], timelineAlert: null, keyChanges: 0, typing: [], verified: [], clockOffset: 0, closeReason: null,
 };
 
 /** The UI talks only to this class. Demo and live modes are interchangeable implementations. */

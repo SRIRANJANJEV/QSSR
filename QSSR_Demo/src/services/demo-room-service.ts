@@ -63,7 +63,7 @@ export class DemoRoomService extends RoomService {
   async decide(id: string, accept: boolean) {
     const r = this.state.requests.find((x) => x.id === id);
     this.patch({ requests: this.state.requests.filter((x) => x.id !== id) });
-    if (r && accept) this.arrive({ id, name: r.name, role: r.role, publicKey: '', isHost: false, connected: true });
+    if (r && accept) this.arrive({ id, name: r.name, role: r.role, publicKey: '', isHost: false, member: r.member, connected: true });
   }
   async send(text: string) {
     const me = this.state.participants.find((p) => p.id === this.state.selfId);
@@ -87,7 +87,7 @@ export class DemoRoomService extends RoomService {
   private open(id: string, name: string, lifetimeSec: number, max: number, isHost: boolean, present: number, role: Role, title: string, severity: string) {
     this.stop();
     const now = Date.now();
-    const person = (n: string, pid: string, host = false): PublicParticipant => ({ id: pid, name: n, role: pid === 'self' ? role : roleOf(n), publicKey: '', isHost: host, connected: true });
+    const person = (n: string, pid: string, host = false): PublicParticipant => ({ id: pid, name: n, role: pid === 'self' ? role : roleOf(n), publicKey: '', isHost: host, member: pid !== 'self' && !n.startsWith('External'), connected: true });
     const team = TEAM.slice(0, max - 1).map((n, i) => person(n, `sim-${i}`, !isHost && i === 0));
     this.reset();
     this.patch({
@@ -105,7 +105,7 @@ export class DemoRoomService extends RoomService {
     const asks = isHost ? arriving.pop() : undefined;
     if (asks) {
       this.system('This demo accepts the simulated team for you, except one person. In a real room you accept everyone yourself.');
-      this.after(4000 * step, () => this.patch({ requests: [{ id: asks.id, name: asks.name, role: asks.role }] }));
+      this.after(4000 * step, () => this.patch({ requests: [{ id: asks.id, name: asks.name, role: asks.role, member: asks.member }] }));
     }
     arriving.forEach((p, i) => this.after(1500 + i * 1100 * step, () => this.arrive(p)));
     SCRIPT.forEach(([who, text], i) => { if (team[who]) this.after((7000 + i * 9000) * step, () => this.say(team[who], text, 1800, LOG[i])); });

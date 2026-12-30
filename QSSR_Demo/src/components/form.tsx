@@ -8,9 +8,9 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   return <label className="block font-medium">{label}{children}{hint && <span className="mt-1.5 block text-sm font-normal text-dim">{hint}</span>}</label>;
 }
 
-export function RoleField({ value, onChange }: { value: Role | ''; onChange: (r: Role) => void }) {
+export function RoleField({ value, onChange, label = 'Your role' }: { label?: string; value: Role | ''; onChange: (r: Role) => void }) {
   return (
-    <Field label="Your role">
+    <Field label={label}>
       <select className={inputClass} value={value} required onChange={(e) => onChange(e.target.value as Role)}>
         <option value="" disabled>Choose a role</option>
         {ROLES.map((r) => <option key={r}>{r}</option>)}
@@ -20,7 +20,7 @@ export function RoleField({ value, onChange }: { value: Role | ''; onChange: (r:
 }
 
 const TITLES: Partial<Record<string, string>> = {
-  INVALID_ROOM: 'Invalid room ID', ROOM_EXPIRED: 'Room expired', ROOM_FULL: 'Room full', CONNECTION_FAILED: 'Connection failed', RATE_LIMITED: 'Too many attempts', JOIN_DECLINED: 'Request declined',
+  INVALID_ROOM: 'Invalid room ID', ROOM_EXPIRED: 'Room expired', ROOM_FULL: 'Room full', CONNECTION_FAILED: 'Connection failed', RATE_LIMITED: 'Too many attempts', SIGN_IN_REQUIRED: 'Sign-in required', JOIN_DECLINED: 'Request declined',
 };
 export interface FormError { title: string; message: string }
 export function useSubmit() {

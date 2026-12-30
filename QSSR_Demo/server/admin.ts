@@ -3,7 +3,9 @@ import os from 'node:os';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
-import type { AdminSnapshot } from '../shared/protocol.js';
+import { MAX_NAME_LENGTH, ROLES, type AdminSnapshot } from '../shared/protocol.js';
+import type { Accounts } from './accounts.js';
+import { relyingParty } from './auth.js';
 import { reloadLimits, type Config } from './config.js';
 import { WindowLimiter, type Counters } from './limits.js';
 import type { Logger } from './logger.js';
@@ -15,11 +17,11 @@ const SESSION_MS = 30 * 60_000;
 const MAX_FAILURES = 5;
 
 export interface AdminDeps {
-  config: Config; rooms: RoomManager; counters: Counters; logger: Logger; metrics: Metrics; io: Server;
+  config: Config; rooms: RoomManager; counters: Counters; logger: Logger; metrics: Metrics; io: Server; accounts: Accounts;
   shutdown: (exitCode: number) => void;
 }
 
-export function adminRouter({ config, rooms, counters, logger, metrics, io, shutdown }: AdminDeps) {
+export function adminRouter({ config, rooms, counters, logger, metrics, io, accounts, shutdown }: AdminDeps) {
   const router = express.Router();
   const sessions = new Map<string, number>(); // sha256(token) -> expiry
   const failures = new WindowLimiter(15 * 60_000);
@@ -92,7 +94,7 @@ export function adminRouter({ config, rooms, counters, logger, metrics, io, shut
       totals: { activeRooms: rooms.size, participants: rooms.participantCount, sockets: clients.length, relayedEnvelopes: counters.relayedEnvelopes, roomsCreated: counters.roomsCreated, roomsClosed: counters.roomsClosed },
       security: {
         rateLimited: counters.rateLimited, invalidRequests: counters.invalidRequests, rejectedConnections: counters.rejectedConnections,
-        failedAdminLogins: counters.failedAdminLogins, connectionErrors: counters.connectionErrors, replaysRejected: counters.replaysRejected, failedJoins: counters.failedJoins,
+        failedAdminLogins: counters.failedAdminLogins, failedSignIns: counters.failedSignIns, connectionErrors: counters.connectionErrors, replaysRejected: counters.replaysRejected, failedJoins: counters.failedJoins,
       },
       network: {
         publicPort: config.port, adminBind: `${config.adminHost}:${config.adminPort}`, publicUrl: config.publicUrl, websocketClients: ws, pollingClients: clients.length - ws,
@@ -103,6 +105,7 @@ export function adminRouter({ config, rooms, counters, logger, metrics, io, shut
         { key: 'ADMIN_HOST : ADMIN_PORT', value: `${config.adminHost}:${config.adminPort}`, reloadable: false },
         { key: 'TRUST_PROXY', value: String(config.trustProxy), reloadable: false },
         { key: 'ALLOWED_ORIGINS', value: config.allowedOrigins.join(', ') || 'Same origin only', reloadable: false },
+        { key: 'SIGN_IN', value: config.signInRequired ? 'required' : 'optional', reloadable: false },
         { key: 'Room capacity ceiling', value: String(config.maxCapacity), reloadable: false },
         { key: 'MAX_ROOMS', value: String(L.maxRooms), reloadable: true },
         { key: 'MAX_CONNECTIONS_PER_IP', value: String(L.maxConnectionsPerIp), reloadable: true },
@@ -115,11 +118,14 @@ export function adminRouter({ config, rooms, counters, logger, metrics, io, shut
     res.json(snapshot);
   });
 
+  router.get('/accounts', (_req, res) => { res.json(accounts.list()); });
   router.get('/logs', (_req, res) => { res.json(logger.recent()); });
 
   /** Every dangerous action needs the password again, on top of a valid session. */
   const Action = z.discriminatedUnion('action', [
     z.strictObject({ action: z.literal('end_room'), password: z.string().max(256), ref: z.string().max(32), createdAt: z.number() }),
+    z.strictObject({ action: z.literal('account_invite'), password: z.string().max(256), name: z.string().trim().min(1).max(MAX_NAME_LENGTH).regex(/^[^\p{C}<>]+$/u), role: z.enum(ROLES) }),
+    z.strictObject({ action: z.enum(['account_link', 'account_revoke']), password: z.string().max(256), id: z.uuid() }),
     z.strictObject({ action: z.enum(['restart', 'stop', 'reload']), password: z.string().max(256) }),
   ]);
   router.post('/action', async (req, res) => {
@@ -128,7 +134,17 @@ export function adminRouter({ config, rooms, counters, logger, metrics, io, shut
     const a = body.data;
     if (!(await checkPassword(req, res, config.adminUsername, a.password))) return;
     logger.log('SECURITY', `admin_${a.action}`, a.action === 'end_room' ? { room: a.ref } : {});
-    if (a.action === 'end_room') {
+    // The code sits after "#", so it does not reach web server logs when the link is opened.
+    const link = (code: string) => res.json({ ok: true, enrollUrl: `${relyingParty(config).origins[0]}/enroll#${code}` });
+    if (a.action === 'account_invite') {
+      if (accounts.nameTaken(a.name)) res.status(409).json({ error: 'A team member with this name already exists.' });
+      else link(accounts.invite(a.name, a.role));
+    } else if (a.action === 'account_link') {
+      const code = accounts.newLink(a.id);
+      if (code) link(code); else res.status(404).json({ error: 'That account no longer exists.' });
+    } else if (a.action === 'account_revoke') {
+      if (accounts.revoke(a.id)) res.json({ ok: true }); else res.status(404).json({ error: 'That account no longer exists.' });
+    } else if (a.action === 'end_room') {
       if (rooms.closeByRef(a.ref, a.createdAt)) res.json({ ok: true });
       else res.status(404).json({ error: 'That room is no longer active.' });
     } else if (a.action === 'reload') {

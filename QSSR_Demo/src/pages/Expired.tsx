@@ -8,6 +8,7 @@ const TEXT: Record<string, [string, string]> = {
   ended_by_host: ['The room was ended', 'The room creator closed it before its deadline.'],
   ended_by_admin: ['The room was ended', 'A server administrator closed it.'],
   server_shutdown: ['The room was closed', 'The server stopped or restarted. Rooms are held in memory, so they do not survive a restart.'],
+  access_revoked: ['Your access was removed', 'An administrator removed your team account or replaced its passkey.'],
   left: ['You left the room', 'The room may still be open for others until its deadline.'],
   session_lost: ['Your session ended', 'You were offline too long and your place in the room was released.'],
 };
@@ -17,7 +18,7 @@ export function Expired() {
   const { state } = useRoom();
   const reason = state.closeReason ?? 'expired';
   const [title, text] = TEXT[reason];
-  const others = reason === 'left' || reason === 'session_lost';
+  const others = reason === 'left' || reason === 'session_lost' || reason === 'access_revoked';
   return (
     <div className="mx-auto max-w-2xl px-4 py-16">
       <TimerOff aria-hidden className="size-10 text-demo" />

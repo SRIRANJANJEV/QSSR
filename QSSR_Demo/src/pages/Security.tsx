@@ -5,8 +5,8 @@ import { useRoom, useSession } from '../services/session.js';
 
 const LIMITS = [
   ['A compromised device', 'If someone controls a participant\'s device, they can read messages after decryption.'],
-  ['A convincing stranger', 'Anyone with the room ID can ask to join under any name. The creator has to recognize who is asking.'],
-  ['A malicious server', 'It could try to swap public keys, or serve altered code. Comparing safety numbers detects the first, not the second.'],
+  ['A convincing stranger', 'A guest with the room ID can ask to join under any name. The creator sees the guest label and has to recognize who is asking.'],
+  ['A malicious server', 'It could try to swap public keys, or serve altered code. Comparing safety numbers detects the first, not the second. It could also claim that someone is a team member.'],
   ['The timeline depends on the creator', 'The creator\'s device puts entries in order and could refuse to record one. Everyone sees what was recorded and is warned if an entry differs from what its author sent.'],
   ['Metadata', 'The server sees display names, roles, IP addresses, timing, message sizes and who is in each room.'],
 ];

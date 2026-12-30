@@ -5,7 +5,9 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import type { ServerLimits } from '../shared/protocol.js';
+import { Accounts } from './accounts.js';
 import { adminRouter } from './admin.js';
+import { authRouter } from './auth.js';
 import type { Config } from './config.js';
 import { Counters } from './limits.js';
 import { Logger } from './logger.js';
@@ -28,6 +30,7 @@ const headers = () => helmet({
 export function createQssr(config: Config, opts: { echoLogs?: boolean; staticDir?: string; onExit?: (code: number) => void } = {}) {
   const rooms = new RoomManager(), counters = new Counters(), metrics = new Metrics(config.publicUrl);
   const logger = new Logger(opts.echoLogs ?? true);
+  const accounts = new Accounts(config.accountsFile);
   const staticDir = opts.staticDir ?? path.resolve('dist');
   const page = (file: string) => (_req: Request, res: Response) => {
     const f = path.join(staticDir, file);
@@ -41,11 +44,12 @@ export function createQssr(config: Config, opts: { echoLogs?: boolean; staticDir
     res.setHeader('Cache-Control', 'no-store');
     res.json({ service: 'qssr', status: 'ok', limits });
   });
+  pub.use('/api/auth', authRouter(config, accounts, counters, logger));
   pub.use('/api', (_req, res) => { res.status(404).json({ error: 'Not found' }); });
   pub.get('/admin.html', (_req, res) => { res.status(404).type('text').send('Not found'); }); // control center is never on the public port
   pub.use(express.static(staticDir, { index: false }), page('index.html'), onError);
   const pubServer = http.createServer(pub);
-  const io = attachRealtime(pubServer, config, rooms, counters, logger);
+  const io = attachRealtime(pubServer, config, rooms, counters, logger, accounts);
 
   const stop = async () => {
     rooms.closeAll('server_shutdown');
@@ -61,7 +65,7 @@ export function createQssr(config: Config, opts: { echoLogs?: boolean; staticDir
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
     if (config.adminAllowedHosts.includes(host)) next(); else { counters.rejectedConnections++; res.status(403).type('text').send('Host not allowed'); }
   });
-  adm.use('/api/admin', adminRouter({ config, rooms, counters, logger, metrics, io, shutdown: (code) => { void stop().then(() => opts.onExit?.(code)); } }));
+  adm.use('/api/admin', adminRouter({ config, rooms, counters, logger, metrics, io, accounts, shutdown: (code) => { void stop().then(() => opts.onExit?.(code)); } }));
   adm.use(express.static(staticDir, { index: false }), page('admin.html'), onError);
   const admServer = http.createServer(adm);
 
@@ -69,7 +73,7 @@ export function createQssr(config: Config, opts: { echoLogs?: boolean; staticDir
     s.once('error', fail).listen(port, host, () => ok((s.address() as AddressInfo).port));
   });
   return {
-    rooms, counters, logger, stop,
+    rooms, accounts, counters, logger, stop,
     async start() {
       config.port = await listen(pubServer, config.port, config.host);
       config.adminPort = await listen(admServer, config.adminPort, config.adminHost);

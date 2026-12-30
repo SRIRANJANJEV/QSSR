@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { MAX_NAME_LENGTH, MAX_ROOM_CAPACITY, type Role } from '../../shared/protocol.js';
+import { MAX_ROOM_CAPACITY } from '../../shared/protocol.js';
 import { MAX_TITLE, SEVERITIES } from '../services/timeline.js';
-import { Field, inputClass, RoleField, useSubmit } from '../components/form.js';
+import { IdentityFields, usePerson, type Person } from '../components/Identity.js';
+import { Field, inputClass, useSubmit } from '../components/form.js';
 import { Alert, Button } from '../components/ui.js';
 import { useRoom } from '../services/session.js';
 
@@ -12,8 +13,8 @@ export function CreateRoom() {
   const { service, state } = useRoom();
   const navigate = useNavigate();
   const { busy, error, run } = useSubmit();
-  const [name, setName] = useState('');
-  const [role, setRole] = useState<Role | ''>('');
+  const [who, setWho] = useState<Person>({ name: '', role: '' });
+  const person = usePerson(who);
   const [title, setTitle] = useState('');
   const [severity, setSeverity] = useState('');
   const [lifetimeSec, setLifetime] = useState(300);
@@ -26,8 +27,8 @@ export function CreateRoom() {
       <p className="mt-2 text-dim">The countdown starts as soon as the room is created and cannot be extended.</p>
       <form className="mt-8 space-y-6" onSubmit={(e) => {
         e.preventDefault();
-        if (!role) return;
-        void run(async () => { await service.create({ name: name.trim(), role, title: title.trim(), severity, lifetimeSec, maxParticipants: max }); navigate('/created'); });
+        if (!person) return;
+        void run(async () => { await service.create({ ...person, title: title.trim(), severity, lifetimeSec, maxParticipants: max }); navigate('/created'); });
       }}>
         <div className="grid gap-6 sm:grid-cols-[1fr_9rem]">
           <Field label="Incident name (optional)" hint="Encrypted for the people you accept. The server never sees it.">
@@ -37,10 +38,7 @@ export function CreateRoom() {
             <select className={inputClass} value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">Not set</option>{SEVERITIES.map((s) => <option key={s}>{s}</option>)}</select>
           </Field>
         </div>
-        <Field label="Display name" hint="Shown to everyone in the room. The server can see it too.">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={MAX_NAME_LENGTH} pattern=".*\S.*" autoComplete="off" />
-        </Field>
-        <RoleField value={role} onChange={setRole} />
+        <IdentityFields value={who} onChange={setWho} />
         <Field label="Room lifetime">
           <select className={inputClass} value={lifetimeSec} onChange={(e) => setLifetime(Number(e.target.value))}>
             {LIFETIMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -50,7 +48,7 @@ export function CreateRoom() {
           <input className={inputClass} type="number" min={2} max={MAX_ROOM_CAPACITY} required value={max || ''} onChange={(e) => setMax(Number(e.target.value))} />
         </Field>
         {error && <Alert><strong>{error.title}.</strong> {error.message}</Alert>}
-        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Creating room' : 'Create secure room'}</Button>
+        <Button type="submit" disabled={busy || !person} className="w-full">{busy ? 'Creating room' : 'Create secure room'}</Button>
       </form>
     </div>
   );

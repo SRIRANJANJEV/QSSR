@@ -21,6 +21,7 @@ flowchart LR
 | Transport | Socket.IO over WebSocket, long polling as fallback | Live events in both directions |
 | Backend | Node.js, Express, Socket.IO, Zod | Validates, enforces limits, relays ciphertext |
 | State | JavaScript maps in memory | Rooms, members, deadlines. No database |
+| Team accounts | One JSON file, SimpleWebAuthn library | Name, role, public passkey. The only data written to disk |
 | Control center | Separate page and separate loopback port | Operational metadata and administrative actions |
 | Edge (planned deployment) | Nginx, TLS, ufw | HTTPS and WSS on 443 |
 
@@ -61,9 +62,15 @@ A lost connection can resume within 20 seconds using a random session token. Mes
 
 Server to client: `join:request` and `join:withdrawn` (creator only), `join:result` (the waiting person), `participant:joined`, `participant:left`, `participant:presence`, `typing`, `msg:new`, `room:closed`.
 
+## Sign-in and message keys
+
+- **Passkey sign-in:** `/api/auth/enroll/*`, `/api/auth/login/*`, `/api/auth/session`, `/api/auth/logout`. The server sets a cookie, and Socket.IO reads it when someone creates or joins a room. Members always get the name and role from their account.
+- **Removing an account** ends its sessions and removes the person from open rooms at once.
+- **Message keys:** each device announces a message key, encrypted and authenticated with its identity key. It replaces the key every 60 seconds or 25 messages, tells everyone, waits 15 seconds for messages on their way, then erases the old private key.
+
 ## Admin API (loopback listener only)
 
-`POST /api/admin/login`, `POST /logout`, `GET /snapshot`, `GET /logs`, `POST /action` (`end_room`, `restart`, `stop`, `reload`). Actions need the password again. "Reload" changes only non-secret limits.
+`POST /api/admin/login`, `POST /logout`, `GET /snapshot`, `GET /logs`, `GET /accounts`, `POST /action` (`account_invite`, `account_link`, `account_revoke`, `end_room`, `restart`, `stop`, `reload`). Actions need the password again. "Reload" changes only non-secret limits.
 
 ## Server sizing
 
@@ -81,6 +88,8 @@ Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryptio
 | Participants and server figures in demo mode | Simulated in demo |
 | Deployment on Linux with Nginx, HTTPS, firewall | Not verified (templates provided) |
 | Capacity on the target hardware | Not verified |
-| Accounts, SSO, MFA, forward secrecy, post-quantum | Planned |
+| Team accounts with passkeys | Implemented and verified (with a virtual authenticator in Chrome) |
+| Key rotation inside a room | Implemented but not independently reviewed |
+| Company SSO, post-quantum key exchange | Planned |
 
 "Verified" means covered by this repository's own automated tests.

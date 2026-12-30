@@ -9,10 +9,10 @@ QSSR has had no independent audit or penetration test. It is not production-read
 | Concept | How | Status |
 |---|---|---|
 | 1. Message encryption | AES-256-GCM, new random key and nonce per message | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
-| 2. Key agreement | X25519 with a new key pair per room session, then HKDF-SHA256 | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
-| 3. Identity authentication | Manual comparison of safety numbers. No accounts | Safety numbers: IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED. Accounts, SSO, MFA: PLANNED |
+| 2. Key agreement | X25519: an identity key per room session plus message keys replaced every minute, then HKDF-SHA256 | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
+| 3. Identity authentication | Team accounts with passkeys; manual comparison of safety numbers | Passkeys: IMPLEMENTED AND VERIFIED. Safety numbers: IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED. Company SSO: PLANNED |
 | 4. Transport encryption | HTTPS and WSS through Nginx | NOT VERIFIED (configuration only) |
-| 5. Server-side retention | Memory only, removed at expiry, no message store | IMPLEMENTED AND VERIFIED |
+| 5. Server-side retention | Rooms in memory only, removed at expiry, no message store. Team accounts are kept on disk | IMPLEMENTED AND VERIFIED |
 
 Demo mode performs no encryption: its messaging is SIMULATED IN DEMO.
 
@@ -21,11 +21,26 @@ Demo mode performs no encryption: its messaging is SIMULATED IN DEMO.
 Primitives come from the `@noble/ciphers`, `@noble/curves` and `@noble/hashes` libraries. Their maintainers publish third-party audits of specific earlier versions; the exact versions installed here may include later changes. We wrote no algorithm ourselves. We did design how they are combined (`src/services/crypto.ts`), and that is what most needs outside review.
 
 1. The body is encrypted once with a random 256-bit key.
-2. That key is encrypted separately for each recipient, under a key derived from X25519 between sender and recipient, the room ID and both public keys.
+2. That key is encrypted separately for each recipient, under a key derived from X25519 between their current message keys, bound to the room ID and to both identity keys.
 3. Room, sender, recipient, sequence number, timestamp and a hash of the ciphertext are authenticated. Changing any of them makes decryption fail.
 4. There is no fallback algorithm. If encryption fails, nothing is sent.
 
 **X25519 alone does not prevent a man-in-the-middle attack.** A malicious server could hand out its own public keys. Two people detect this by comparing the 30-digit safety number over the phone or in person. People who skip this step are not protected against it.
+
+## Key rotation and forward secrecy
+
+- **Identity keys** last for the room session. They protect only announcements of new message keys, never content. Safety numbers are computed from them, so the numbers stay the same when message keys change.
+- **Message keys** protect content. They are replaced every 60 seconds or 25 messages, and the old private key is erased 15 seconds after everyone was told.
+- **What this gives:** someone who copies all keys from a device now cannot open content recorded earlier than its current and just-replaced keys.
+- **What it does not give:** messages still visible on that device can be read. A thief who also holds the identity key can take over future key changes. It is coarser than protocols such as Signal's Double Ratchet, which change keys for every message. JavaScript cannot guarantee that erased keys leave no trace.
+
+## Team accounts
+
+- Passkeys replace passwords. The private half stays on the member's device, and a fake website on another address cannot use it. Checks are done by the SimpleWebAuthn library.
+- Accounts are separate from company logins on purpose, so stolen company passwords do not open QSSR.
+- The invitation link is the weak moment: whoever opens it first becomes that member. Send it in person or by phone, before an incident.
+- **The server vouches for the "Team member" label.** A server under an attacker's control could lie about it. Safety numbers remain the check that does not depend on the server.
+- Tested with Chrome's virtual authenticator. Not yet tested with physical phones, security keys or other browsers.
 
 ## What the server holds
 
@@ -71,14 +86,15 @@ Times come from the creator's device, adjusted to the server's clock; they are n
 | Security headers | Content Security Policy, no framing, no referrer | IMPLEMENTED AND VERIFIED |
 | Safe logging | Fixed fields only; tests search logs for message text, names and IDs | IMPLEMENTED AND VERIFIED |
 | Admin access | Loopback port, scrypt hash, HttpOnly SameSite cookie, 30-minute sessions, lockout after 5 failures, password again for actions | IMPLEMENTED AND VERIFIED |
-| Forward secrecy within a session, key rotation | A stolen session key exposes that session's messages | PLANNED |
+| Key rotation | See "Key rotation and forward secrecy" | IMPLEMENTED BUT NOT INDEPENDENTLY REVIEWED |
+| Team sign-in | Passkeys, one-time invitations, 8-hour sessions, immediate removal | IMPLEMENTED AND VERIFIED |
 
 ## Threat model
 
 | Threat | Mitigation | What remains |
 |---|---|---|
 | Network interception | End-to-end encryption; HTTPS/WSS on deployment | Metadata such as timing and size. HTTPS not yet verified. Over plain HTTP an attacker could alter the page itself |
-| Unauthorized room access | 80-bit random ID, creator approval, capacity limit, join rate limit | Names are self-chosen, so a stranger with a leaked ID could pose as a colleague and be accepted. No accounts yet |
+| Unauthorized room access | 80-bit random ID, creator approval, passkey sign-in, visible guest label, capacity limit, join rate limit | A creator can still accept a guest who poses as a colleague. `SIGN_IN=required` refuses guests |
 | Replay attacks | Sequence and timestamp checks on both sides | The server can still drop or delay messages |
 | Event flooding | Rate and connection limits | Large distributed attacks need protection in front of the server |
 | Oversized payloads | Two size limits | Many valid small messages still use resources |
@@ -98,12 +114,12 @@ QSSR is **not** quantum-proof.
 - AES-256 is affected far less: Grover's algorithm reduces its theoretical strength but leaves a large margin.
 - NIST standardized ML-KEM (FIPS 203) for post-quantum key establishment in 2024.
 - Our intended step is a **hybrid** exchange: combine X25519 with ML-KEM so that an attacker must break both. It needs a reviewed library and protocol, larger key messages, and expert review.
-- Key rotation and forward secrecy should come first, because they help against today's attackers.
+- Key rotation came first, because it helps against today's attackers. It does not protect against a quantum computer.
 
 ## Before real use
 
 1. Deploy and verify HTTPS.
 2. Independent review of `crypto.ts` and the protocol.
 3. Penetration test of the backend and control center.
-4. Authenticated identities.
+4. Test passkeys on the team's real devices, and decide whether guests are allowed.
 5. Load test on the target hardware.

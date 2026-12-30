@@ -23,7 +23,7 @@ export class WindowLimiter {
 }
 
 export class Counters {
-  rateLimited = 0; invalidRequests = 0; rejectedConnections = 0; failedAdminLogins = 0;
+  rateLimited = 0; invalidRequests = 0; rejectedConnections = 0; failedAdminLogins = 0; failedSignIns = 0;
   connectionErrors = 0; replaysRejected = 0; failedJoins = 0; relayedEnvelopes = 0;
   roomsCreated = 0; roomsClosed = 0;
 }

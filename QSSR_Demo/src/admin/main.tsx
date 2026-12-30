@@ -1,17 +1,18 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, FileText, LayoutDashboard, LogOut, Menu, Network, Settings, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
-import type { AdminSnapshot, LogEntry } from '../../shared/protocol.js';
+import { Activity, FileText, LayoutDashboard, LogOut, Menu, Network, Settings, ShieldAlert, ShieldCheck, UserCog, Users } from 'lucide-react';
+import type { AccountInfo, AdminSnapshot, LogEntry } from '../../shared/protocol.js';
 import { Field, inputClass } from '../components/form.js';
 import { Brand } from '../components/Shell.js';
 import { Alert, Button, cx, Panel } from '../components/ui.js';
 import '../index.css';
 import { AdminError, DemoAdminService, LiveAdminService, type AdminAction, type AdminService } from '../services/admin-service.js';
 import { ActionDialog } from './ActionDialog.js';
+import { TeamPage } from './TeamPage.js';
 import { LogsPage, MonitoringPage, NetworkPage, OverviewPage, PrivacyPage, RoomsPage, SecurityPage, SettingsPage } from './pages.js';
 
 const NAV = [
-  ['overview', 'Server overview', LayoutDashboard], ['rooms', 'Active rooms', Users], ['system', 'System monitoring', Activity], ['security', 'Security monitoring', ShieldAlert],
+  ['overview', 'Server overview', LayoutDashboard], ['rooms', 'Active rooms', Users], ['team', 'Team accounts', UserCog], ['system', 'System monitoring', Activity], ['security', 'Security monitoring', ShieldAlert],
   ['logs', 'Server logs', FileText], ['network', 'Network status', Network], ['privacy', 'Privacy architecture', ShieldCheck], ['settings', 'Server settings', Settings],
 ] as const;
 type PageId = (typeof NAV)[number][0];
@@ -61,13 +62,15 @@ function Dashboard({ service, onExit }: { service: AdminService; onExit: () => v
   const [page, setPage] = useState<PageId>(pageFromHash);
   const [data, setData] = useState<AdminSnapshot | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [offline, setOffline] = useState(false);
   const [action, setAction] = useState<AdminAction | null>(null);
   const [menu, setMenu] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
-      const [s, l] = await Promise.all([service.snapshot(), service.logs()]);
+      const [s, l, t] = await Promise.all([service.snapshot(), service.logs(), service.accounts()]);
+      setAccounts(t);
       setData(s); setLogs(l); setOffline(false);
     } catch (e) { if (e instanceof AdminError && e.status === 401) onExit(); else setOffline(true); }
   }, [service, onExit]);
@@ -104,6 +107,7 @@ function Dashboard({ service, onExit }: { service: AdminService; onExit: () => v
           {!data ? <p className="text-dim">Loading server status</p>
             : page === 'overview' ? <OverviewPage d={data} logs={logs} act={setAction} />
             : page === 'rooms' ? <RoomsPage d={data} act={setAction} />
+            : page === 'team' ? <TeamPage accounts={accounts} act={setAction} />
             : page === 'system' ? <MonitoringPage d={data} />
             : page === 'security' ? <SecurityPage d={data} logs={logs} />
             : page === 'logs' ? <LogsPage logs={logs} />

@@ -1,6 +1,6 @@
-import type { AdminRoom, AdminSnapshot, LogEntry, LogLevel, MetricPoint } from '../../shared/protocol.js';
+import type { AccountInfo, Role, AdminRoom, AdminSnapshot, LogEntry, LogLevel, MetricPoint } from '../../shared/protocol.js';
 
-export type AdminAction = { action: 'end_room'; ref: string; createdAt: number } | { action: 'restart' | 'stop' | 'reload' };
+export type AdminAction = { action: 'end_room'; ref: string; createdAt: number } | { action: 'account_invite'; name: string; role: Role } | { action: 'account_link' | 'account_revoke'; id: string; name: string } | { action: 'restart' | 'stop' | 'reload' };
 export class AdminError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 
 export interface AdminService {
@@ -9,7 +9,8 @@ export interface AdminService {
   logout(): Promise<void>;
   snapshot(): Promise<AdminSnapshot>;
   logs(): Promise<LogEntry[]>;
-  act(a: AdminAction, password: string): Promise<void>;
+  accounts(): Promise<AccountInfo[]>;
+  act(a: AdminAction, password: string): Promise<{ enrollUrl?: string }>;
 }
 
 export class LiveAdminService implements AdminService {
@@ -18,7 +19,11 @@ export class LiveAdminService implements AdminService {
   logout() { return this.call<void>('logout', {}); }
   snapshot() { return this.call<AdminSnapshot>('snapshot'); }
   logs() { return this.call<LogEntry[]>('logs'); }
-  act(a: AdminAction, password: string) { return this.call<void>('action', { ...a, password }); }
+  accounts() { return this.call<AccountInfo[]>('accounts'); }
+  act(a: AdminAction, password: string) {
+    const { name, ...rest } = a as { name?: string } & AdminAction; // shown in the dialog; the server only wants it for invitations
+    return this.call<{ enrollUrl?: string }>('action', { ...rest, ...(a.action === 'account_invite' && { name }), password });
+  }
 
   private async call<T>(path: string, body?: object): Promise<T> {
     let r: Response;
@@ -41,7 +46,7 @@ export class DemoAdminService implements AdminService {
   private entries: LogEntry[] = [];
   private history: MetricPoint[] = [];
   private limits = 20;
-  private sec = { rateLimited: 3, invalidRequests: 5, rejectedConnections: 2, failedAdminLogins: 1, connectionErrors: 4, replaysRejected: 1, failedJoins: 6 };
+  private sec = { rateLimited: 3, invalidRequests: 5, rejectedConnections: 2, failedAdminLogins: 1, failedSignIns: 2, connectionErrors: 4, replaysRejected: 1, failedJoins: 6 };
   private relayed = 412;
   private closed = 7;
   private rooms: AdminRoom[];
@@ -60,6 +65,10 @@ export class DemoAdminService implements AdminService {
     ];
     for (const [ago, level, event, detail] of seed) this.add(level, event, detail, now - ago * 1000);
   }
+
+  private team: AccountInfo[] = ([['SOC Analyst 1', 'SOC analyst', 'active'], ['Incident Responder 1', 'Incident responder', 'active'], ['Security Manager 1', 'Security manager', 'active'], ['Legal Counsel', 'Legal', 'invited']] as const)
+    .map(([name, role, status], i) => ({ id: `sim-${i}`, name, role, status, createdAt: Date.now() }));
+  async accounts() { return [...this.team]; }
 
   async login() {}
   async logout() {}
@@ -101,11 +110,15 @@ export class DemoAdminService implements AdminService {
     };
   }
 
-  async act(a: AdminAction) {
+  async act(a: AdminAction): Promise<{ enrollUrl?: string }> {
+    if (a.action === 'account_invite') this.team.push({ id: `sim-${Date.now()}`, name: a.name, role: a.role, status: 'invited', createdAt: Date.now() });
+    if (a.action === 'account_revoke') this.team = this.team.filter((x) => x.id !== a.id);
+    if (a.action === 'account_link') this.team = this.team.map((x) => (x.id === a.id ? { ...x, status: 'invited' } : x));
     this.add('SECURITY', `admin_${a.action}`, a.action === 'end_room' ? `room=${a.ref}` : 'simulated, nothing was changed');
-    if (a.action !== 'end_room') return;
+    if (a.action !== 'end_room') return a.action === 'account_invite' || a.action === 'account_link' ? { enrollUrl: 'https://qssr.example/enroll#simulated-link-does-not-work' } : {};
     const r = this.rooms.find((x) => x.ref === a.ref);
     if (r) { Object.assign(r, { status: 'ended', participants: 0, closedAt: Date.now() }); this.closed++; this.add('INFO', 'room_closed', `room=${a.ref} reason=ended_by_admin`); }
+    return {};
   }
 
   private add(level: LogLevel, event: string, detail: string, at = Date.now()) { this.entries.push({ id: this.nextLog++, at, level, event, detail }); }

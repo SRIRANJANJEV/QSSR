@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { hashPassword } from '../dist-server/server/password.js';
 
@@ -14,7 +16,7 @@ const PASSWORD = randomBytes(12).toString('hex');
 const SHOTS = 'docs/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
 
-const env = { ...process.env, QSSR_ENV_FILE: 'tests/none.env' };
+const env = { ...process.env, QSSR_ENV_FILE: 'tests/none.env', DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'qssr-e2e-')) };
 const server = spawn(process.execPath, ['dist-server/server/supervisor.js'], { stdio: 'ignore', env: { ...env, PORT: '3101', ADMIN_PORT: '3102', HOST: '127.0.0.1', ADMIN_USERNAME: 'tester', ADMIN_PASSWORD_HASH: await hashPassword(PASSWORD) } });
 process.env.npm_lifecycle_event = 'demo';
 const { createServer } = await import('vite');
@@ -120,7 +122,7 @@ async function demoAdmin() {
   await text(p, 'every number on this dashboard is simulated');
   await p.waitForTimeout(300);
   await shot(p, 'admin-overview-demo');
-  for (const [name, expect] of [['Active rooms', 'Room IDs are masked'], ['System monitoring', 'Memory utilization'], ['Security monitoring', 'Rate-limit events'], ['Server logs', 'server_started'], ['Network status', 'Listeners'], ['Privacy architecture', 'cannot view plaintext'], ['Server settings', 'Stop backend']]) {
+  for (const [name, expect] of [['Active rooms', 'Room IDs are masked'], ['Team accounts', 'Invite a team member'], ['System monitoring', 'Memory utilization'], ['Security monitoring', 'Rate-limit events'], ['Server logs', 'server_started'], ['Network status', 'Listeners'], ['Privacy architecture', 'cannot view plaintext'], ['Server settings', 'Stop backend']]) {
     await p.getByRole('link', { name }).click();
     await text(p, expect);
     await shot(p, `admin-${name.toLowerCase().replaceAll(' ', '-')}-demo`);
@@ -129,7 +131,7 @@ async function demoAdmin() {
   await p.getByRole('button', { name: 'End room' }).first().click();
   await p.getByRole('dialog').getByRole('button', { name: 'End room' }).click();
   await p.getByRole('cell', { name: 'ended' }).waitFor();
-  ok('demo: all eight control center pages, simulated room termination');
+  ok('demo: all nine control center pages, simulated room termination');
 }
 
 async function live() {
@@ -235,6 +237,70 @@ async function live() {
   ok('live: restart from the dashboard, supervisor brings the backend back');
 }
 
+/** Real passkeys, held by Chrome's built-in virtual authenticator. */
+async function members() {
+  const adm = await page(), m = await page(), g = await page();
+  const cdp = await m.context().newCDPSession(m);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await adm.goto(ADMIN);
+  await adm.getByLabel('Username').fill('tester');
+  await adm.getByLabel('Password').fill(PASSWORD);
+  await adm.getByRole('button', { name: 'Sign in' }).click();
+  await adm.getByRole('link', { name: 'Team accounts' }).click();
+  await adm.getByLabel('Name', { exact: true }).fill('Rithik CR');
+  await adm.getByLabel('Role').selectOption('Technical lead');
+  await adm.getByRole('button', { name: 'Create invitation' }).click();
+  await adm.getByLabel(/Confirm/).fill(PASSWORD);
+  await adm.getByRole('dialog').getByRole('button', { name: 'Create invitation' }).click();
+  const url = await adm.getByTestId('enroll-url').innerText();
+  assert.match(url, /^http:\/\/localhost:3101\/enroll#[\w-]{27}$/);
+  await adm.getByRole('button', { name: 'Done' }).click();
+
+  await m.goto(url);
+  await text(m, 'Welcome, Rithik CR');
+  await shot(m, 'enroll');
+  await m.getByRole('button', { name: 'Create passkey' }).click();
+  await m.getByRole('button', { name: 'Sign out' }).waitFor();
+  await g.goto(url);
+  await text(g, 'This invitation is not valid.');
+  await m.getByRole('button', { name: 'Sign out' }).click();
+  await m.getByRole('link', { name: 'Sign in' }).click();
+  await m.getByRole('button', { name: 'Sign in with a passkey' }).click();
+  await m.getByRole('button', { name: 'Sign out' }).waitFor();
+  ok('live: invitation, passkey created, link works once, sign out and sign in');
+
+  await m.goto(`${LIVE}/create`);
+  await text(m, 'Rithik CR, Technical lead');
+  await shot(m, 'create-member');
+  await m.getByRole('button', { name: 'Create secure room' }).click();
+  const id = await m.getByTestId('room-id').innerText();
+  await m.getByRole('link', { name: 'Enter room' }).click();
+  await g.goto(`${LIVE}/join#${id}`);
+  await g.getByLabel('Display name').fill('Rithik CR'); // a guest using a member's name
+  await g.getByLabel('Your role').selectOption('Technical lead');
+  await g.getByRole('button', { name: 'Join secure room' }).click();
+  const request = m.getByRole('region', { name: 'Requests to join' });
+  await request.getByText('Guest', { exact: true }).waitFor();
+  await shot(m, 'request-guest');
+  await m.getByRole('button', { name: /^Accept/ }).click();
+  await g.locator('aside').getByText('Team member', { exact: true }).waitFor();
+  await g.locator('aside').getByText('Guest', { exact: true }).waitFor();
+  await shot(g, 'room-member-and-guest');
+  ok('live: member and guest are told apart, even with the same name');
+
+  await adm.getByRole('cell', { name: 'Active' }).waitFor();
+  await shot(adm, 'admin-team');
+  await adm.getByRole('button', { name: 'Remove Rithik CR' }).click();
+  await adm.getByLabel(/Confirm/).fill(PASSWORD);
+  await adm.getByRole('dialog').getByRole('button', { name: 'Remove member' }).click();
+  await text(m, 'Your access was removed');
+  await m.goto(`${LIVE}/signin`);
+  await m.getByRole('button', { name: 'Sign in with a passkey' }).click();
+  await text(m, 'does not belong to an active team account');
+  ok('live: removed member leaves the room at once and cannot sign in again');
+}
+
 async function phone() {
   const p = await page({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   for (const path of ['/', '/create', '/join', '/security', '/verify']) { await p.goto(DEMO + path); await p.getByRole('heading', { level: 1 }).waitFor(); await noSideScroll(p, path); }
@@ -255,7 +321,7 @@ async function phone() {
   await noSideScroll(p, 'timeline');
   await shot(p, 'phone-timeline');
   await p.goto(`${DEMO}/admin.html?mode=demo`);
-  for (const name of ['Active rooms', 'System monitoring', 'Server logs', 'Privacy architecture', 'Server settings']) {
+  for (const name of ['Active rooms', 'Team accounts', 'System monitoring', 'Server logs', 'Privacy architecture', 'Server settings']) {
     await p.getByRole('button', { name: 'Menu' }).click();
     await p.getByRole('link', { name }).click();
     await noSideScroll(p, name);
@@ -264,7 +330,7 @@ async function phone() {
   ok('phone width: no sideways scrolling, participant list and menu work');
 }
 
-const results = await Promise.allSettled([demoUser(), demoAdmin(), live(), phone()]);
+const results = await Promise.allSettled([demoUser(), demoAdmin(), live(), members(), phone()]);
 await browser.close();
 await vite.close();
 if (process.platform === 'win32') spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); else server.kill('SIGTERM');

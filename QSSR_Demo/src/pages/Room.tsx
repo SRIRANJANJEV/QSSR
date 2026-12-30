@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { Link, Navigate } from 'react-router-dom';
 import { EXPIRING_THRESHOLD_MS, MAX_MESSAGE_CHARS } from '../../shared/protocol.js';
 import { Brand, ModeBanner } from '../components/Shell.js';
+import { MemberBadge } from '../components/Identity.js';
 import { TimelinePanel } from '../components/TimelinePanel.js';
 import { JoinRequests } from '../components/JoinRequests.js';
 import { Button, clock, CopyButton, cx, mmss, useNow } from '../components/ui.js';
@@ -126,7 +127,7 @@ function People() {
           const row = (
             <>
               <span aria-hidden className={cx('size-2 shrink-0 rounded-full', p.connected ? 'bg-live' : 'bg-demo')} />
-              <span className="min-w-0 flex-1 text-left"><span className="block truncate">{p.name}</span><span className="block truncate text-sm text-dim">{p.role}</span></span>
+              <span className="min-w-0 flex-1 text-left"><span className="block truncate">{p.name}</span><span className="flex items-center gap-2 text-sm text-dim"><span className="truncate">{p.role}</span><MemberBadge member={p.member} className="shrink-0" /></span></span>
               {detail && <span className="text-sm text-dim">{detail}</span>}
               {mode === 'live' && !self && (verified ? <ShieldCheck aria-label="Verified by you" className="size-4 text-live" /> : <ShieldAlert aria-label="Not verified" className="size-4 text-demo" />)}
             </>
@@ -148,7 +149,7 @@ function People() {
         })}
       </ul>
       <p className="border-t border-line px-4 py-3 text-sm text-dim">
-        {mode === 'live' ? 'Names and roles are chosen by each person and are not proof of identity. Select someone to compare safety numbers.' : 'Everyone except you is simulated.'}
+        {mode === 'live' ? <>Guests chose their own name. Team members signed in, and the server vouches for them. Select someone to compare safety numbers.<span data-testid="keys" className="mt-1 block">Encryption keys renewed {state.keyChanges} {state.keyChanges === 1 ? 'time' : 'times'} in this room.</span></> : 'Everyone except you is simulated.'}
       </p>
     </>
   );

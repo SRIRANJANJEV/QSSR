@@ -43,7 +43,8 @@ export function ModeBanner() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { mode } = useSession();
+  const { mode, member, signOut } = useSession();
+  const { state } = useRoom();
   // In production the control center is a private listener, so it is only linked from the same machine.
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   const [adminUrl] = useState(() => (import.meta.env.DEV ? '/admin.html' : 'http://localhost:3002/'));
@@ -58,6 +59,9 @@ export function Shell({ children }: { children: ReactNode }) {
             <NavLink to="/security" className={link}>Security</NavLink>
             <NavLink to="/verify" className={(s) => cx(link(s), 'max-md:hidden')}>Check timeline</NavLink>
             {local && <a href={`${adminUrl}${mode === 'demo' ? '?mode=demo' : ''}`} className={cx(link({ isActive: false }), 'max-sm:hidden')}>Control center</a>}
+            {mode === 'live' && (member.account
+              ? <span className="flex items-center gap-3 text-[15px]"><span className="max-w-36 truncate">{member.account.name}</span><button type="button" disabled={state.phase === 'active'} onClick={() => void signOut()} className="min-h-11 text-dim enabled:hover:text-fg disabled:opacity-50">Sign out</button></span>
+              : <NavLink to="/signin" className={link}>Sign in</NavLink>)}
             <ModeSwitch />
           </div>
         </div>

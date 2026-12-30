@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { io } from 'socket.io-client';
 import type { IncomingEnvelope } from '../shared/protocol.js';
+import { SecureSession } from '../src/services/crypto.js';
 import { append, verifyTimeline } from '../src/services/timeline.js';
 import { acceptAll, client, raw, startServer, texts, until, wait } from './helpers.js';
 
@@ -234,6 +235,67 @@ test('a member who was offline catches up on missed entries; long timelines arri
   await until(() => late.getState().timeline.length === 40);
   assert.equal(late.fingerprint(), h.fingerprint());
   assert.equal(late.getState().timelineAlert, null);
+});
+
+test('keys rotate for everyone during a conversation; old private keys are erased; nothing is lost', async () => {
+  const fast = { rotateMs: 150, rotateAfter: 1000, graceMs: 100 };
+  const [h, a, b] = [client(s.url, undefined, fast), client(s.url, undefined, fast), client(s.url, undefined, fast)];
+  acceptAll(h);
+  await h.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 5 });
+  await Promise.all([a, b].map((c, i) => c.join({ name: `G${i}`, roomId: idOf(h) })));
+  await until(() => [h, a, b].every((c) => c.getState().participants.length === 3));
+  const numbers = h.safetyNumber(a.getState().selfId!);
+  const epochsOnWire = new Set<number>();
+  raw(b).on('msg:new', (e: IncomingEnvelope) => epochsOnWire.add(e.wrap.s));
+  const expected: string[] = [];
+  for (let i = 0; i < 18; i++) { const c = [h, a, b][i % 3]; expected.push(`m${i}`); await c.send(`m${i}`); await wait(60); }
+  await until(() => [h, a, b].every((c) => texts(c).length === 18));
+  for (const c of [h, a, b]) {
+    assert.deepEqual([...texts(c)].sort(), [...expected].sort());
+    assert.ok(c.getState().keyChanges >= 4);
+    assert.ok(!c.getState().messages.some((m) => /failed|Not delivered/.test(m.text)));
+    const epochs = (c as unknown as { session: { epochs: Map<number, unknown>; epoch: number } }).session;
+    assert.ok(epochs.epochs.size <= 3 && !epochs.epochs.has(1), 'the first private key is gone');
+  }
+  assert.ok(epochsOnWire.size >= 3);
+  assert.equal(h.safetyNumber(a.getState().selfId!), numbers);
+  [h, a, b].forEach((c) => c.leave());
+});
+
+test('keys also rotate after a number of messages, and a member who missed a rotation recovers', async (t) => {
+  const r = await startServer({ resumeGraceMs: 8000, limits: { messagesPer10Sec: 1000 } });
+  t.after(() => r.app.stop());
+  const few = { rotateMs: 60_000, rotateAfter: 3, graceMs: 50 };
+  const h = acceptAll(client(r.url, undefined, few)), g = client(r.url, undefined, few);
+  await h.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 5 });
+  await g.join({ name: 'Guest', roomId: idOf(h) });
+  await until(() => h.getState().participants.length === 2);
+  raw(g).io.engine.close();
+  await until(() => h.getState().participants.some((p) => !p.connected));
+  for (let i = 0; i < 10; i++) await h.send(`offline ${i}`);
+  assert.ok(h.getState().keyChanges >= 3);
+  await until(() => g.getState().connection === 'connected' && h.getState().participants.every((p) => p.connected), 6000);
+  await h.send('welcome back');
+  await g.send('thanks');
+  await until(() => texts(g).includes('welcome back') && texts(h).includes('thanks'));
+});
+
+test('a server that swaps an announced key is caught; content under identity keys is refused', async () => {
+  type Inner = { session: { sealAnnouncement: (...a: unknown[]) => object; publicKey: string }; seq: number };
+  const h = await host(), g = await guest(idOf(h));
+  await until(() => g.getState().incident !== null);
+  const hid = h.getState().selfId!, gid = g.getState().selfId!, inner = h as unknown as Inner;
+  const deliver = (e: unknown) => (raw(g) as unknown as { listeners: (n: string) => ((x: unknown) => void)[] }).listeners('msg:new')[0](e);
+  const failures = () => g.getState().messages.filter((m) => /failed verification/.test(m.text)).length;
+  const thief = new SecureSession();
+  const forged = thief.sealAnnouncement(idOf(h), hid, [{ id: gid, publicKey: (g as unknown as Inner).session.publicKey }], JSON.stringify({ t: 'key', epoch: 5, key: thief.epochKey, reply: false }), 900, Date.now());
+  deliver({ from: hid, seq: forged.seq, ts: forged.ts, nonce: forged.nonce, ct: forged.ct, wrap: forged.wraps[gid] });
+  assert.equal(failures(), 1);
+  const chat = inner.session.sealAnnouncement(idOf(h), hid, [{ id: gid, publicKey: (g as unknown as Inner).session.publicKey }], JSON.stringify({ t: 'chat', text: 'weakly protected' }), 901, Date.now()) as typeof forged;
+  deliver({ from: hid, seq: chat.seq, ts: chat.ts, nonce: chat.nonce, ct: chat.ct, wrap: chat.wraps[gid] });
+  assert.equal(failures(), 2);
+  assert.deepEqual(texts(g), []);
+  h.leave(); g.leave();
 });
 
 test('hostile client: replay, stale time, malformed, non-member, oversized', async () => {

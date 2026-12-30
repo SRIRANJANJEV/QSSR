@@ -1,7 +1,7 @@
-import { io, type Socket } from 'socket.io-client';
+import { io, type ManagerOptions, type Socket, type SocketOptions } from 'socket.io-client';
 import type { Ack, CloseReason, IncomingEnvelope, JoinRequest, PublicParticipant, SessionGrant } from '../../shared/protocol.js';
 import { bytesToHex as toHex } from '@noble/hashes/utils.js';
-import { SecureSession, safetyNumber } from './crypto.js';
+import { SecureSession, safetyNumber, type KeyedPeer } from './crypto.js';
 import { append, follows, isEntry, isEntryText, isHeader, isKind, makeHeader, MAX_ENTRIES, type EntryKind, type TimelineEntry, type TimelineHeader } from './timeline.js';
 import { RoomService, ServiceError, type CreateOptions, type JoinOptions } from './room-service.js';
 
@@ -10,8 +10,12 @@ type Payload =
   | { t: 'chat'; text: string }
   | { t: 'propose'; id: string; kind: EntryKind; text: string }      // author to everyone
   | { t: 'entries'; header: TimelineHeader; entries: TimelineEntry[] } // creator to everyone, or to a newcomer
+  | { t: 'key'; epoch: number; key: string; reply: boolean }           // announces a message key; the only thing sent under identity keys
   | { t: 'sync'; have: number };                                       // member to creator, after a gap
 const CHUNK_BYTES = 14_000; // stays well below the server's envelope limit
+/** Message keys are replaced after this time or this many sends, whichever comes first. */
+export const KEY_TIMING = { rotateMs: 60_000, rotateAfter: 25, graceMs: 15_000 };
+const KEY_WAIT_MS = 3000;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Real backend, real encryption. Keys and messages live only in this object. */
@@ -31,9 +35,19 @@ export class LiveRoomService extends RoomService {
   private newcomers = new Set<string>();
   private needSync = false;
   private outbox: Promise<void> = Promise.resolve();
+  /** Message keys other people announced: person -> epoch -> key. Only the latest few are kept. */
+  private peerKeys = new Map<string, Map<number, string>>();
+  /** The epoch each person has been told about. */
+  private announced = new Map<string, number>();
+  private askedAt = new Map<string, number>();
+  private keyReplies = new Set<string>();
+  private keyWaiters = new Set<() => void>();
+  private sending: Promise<unknown> = Promise.resolve();
+  private sentInEpoch = 0;
+  private rotateTimer?: ReturnType<typeof setInterval>;
   private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  constructor(private readonly url?: string) { super(); }
+  constructor(private readonly url?: string, private readonly timing = KEY_TIMING, private readonly options: Partial<ManagerOptions & SocketOptions> = {}) { super(); }
 
   /** The incident name stays on this device and in encrypted messages; the server only gets the rest. */
   async create({ title, severity, ...o }: CreateOptions) {
@@ -53,8 +67,9 @@ export class LiveRoomService extends RoomService {
     if (!room || !selfId || !this.session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
     if (this.state.connection !== 'connected') throw new ServiceError('CONNECTION_FAILED', 'Reconnecting. Your message was not sent.');
     const peers = participants.filter((p) => p.id !== selfId);
-    const env = await this.transmit({ t: 'chat', text }, peers);
+    const { env, missed } = await this.transmit({ t: 'chat', text }, peers);
     if (this.state.phase === 'active') this.addMessage({ kind: 'message', from: selfId, name: participants.find((p) => p.id === selfId)?.name, at: env.ts, text, ciphertext: env.ct });
+    if (missed.length) this.system(`Not delivered to ${missed.map((p) => p.name).join(', ')}: their device did not answer the key exchange`);
   }
   async record(kind: EntryKind, text: string) {
     const { selfId, participants, timeline, incident } = this.state;
@@ -65,12 +80,13 @@ export class LiveRoomService extends RoomService {
     if (timeline.length >= MAX_ENTRIES) throw new ServiceError('NOT_RECORDED', `The timeline is full (${MAX_ENTRIES} entries).`);
     const id = toHex(crypto.getRandomValues(new Uint8Array(16)));
     this.proposals.set(id, { from: selfId, kind, text });
-    const done = new Promise<void>((ok) => this.waitingEntries.set(id, ok));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = new Promise<boolean>((ok) => { this.waitingEntries.set(id, () => ok(true)); timer = setTimeout(() => ok(false), 10_000); });
     try {
       await this.transmit({ t: 'propose', id, kind, text }, participants.filter((p) => p.id !== selfId));
       if (host.id === selfId) this.commit(id, selfId, kind, text);
-      if (!(await Promise.race([done.then(() => true), pause(10_000)]))) throw new ServiceError('NOT_RECORDED', 'The room creator did not confirm the entry. Check the timeline before trying again.');
-    } finally { this.waitingEntries.delete(id); }
+      if (!(await done)) throw new ServiceError('NOT_RECORDED', 'The room creator did not confirm the entry. Check the timeline before trying again.');
+    } finally { clearTimeout(timer); this.waitingEntries.delete(id); }
   }
   setTyping(active: boolean) { this.socket?.emit('typing', { active }); }
   leave() { this.socket?.emit('room:leave', {}); this.teardown('left'); }
@@ -84,7 +100,7 @@ export class LiveRoomService extends RoomService {
   private async enter(event: string, payload: object) {
     this.dispose();
     this.session = new SecureSession();
-    const socket = this.socket = io(this.url, { transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelayMax: 3000 });
+    const socket = this.socket = io(this.url, { transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelayMax: 3000, ...this.options });
     try {
       await new Promise<void>((ok, fail) => {
         const timer = setTimeout(fail, 8000);
@@ -117,7 +133,9 @@ export class LiveRoomService extends RoomService {
   private begin(g: SessionGrant) {
     this.token = g.sessionToken;
     this.apply(g);
-    this.patch({ messages: [], verified: [], typing: [], closeReason: null });
+    this.patch({ messages: [], verified: [], typing: [], closeReason: null, keyChanges: 0 });
+    this.announce(this.others(), true).catch(() => {});
+    this.rotateTimer = setInterval(() => this.rotate(), this.timing.rotateMs);
   }
 
   private apply(g: SessionGrant) {
@@ -143,6 +161,7 @@ export class LiveRoomService extends RoomService {
     });
     socket.on('participant:presence', ({ id, connected }: { id: string; connected: boolean }) => {
       this.patch({ participants: people().map((p) => (p.id === id ? { ...p, connected } : p)) });
+      if (connected) this.announce(people().filter((p) => p.id === id), false).catch(() => {}); // they may have missed a key change
       if (connected && people().find((p) => p.id === id)?.isHost) { this.needSync = true; this.sync(); }
     });
     socket.on('typing', ({ id, active }: { id: string; active: boolean }) => this.markTyping(id, active));
@@ -157,6 +176,11 @@ export class LiveRoomService extends RoomService {
     if (phase !== 'active' || !room || !selfId) return;
     try {
       this.apply(await this.request<SessionGrant>('room:resume', { roomId: room.id, participantId: selfId, sessionToken: this.token }));
+      // Others may have changed keys meanwhile, so ask everyone again.
+      this.peerKeys.clear();
+      this.announced.clear();
+      this.askedAt.clear();
+      await this.announce(this.others(), true).catch(() => {});
       this.sync();
       this.system('Reconnected. Messages sent while you were offline were not stored and cannot be recovered.');
     } catch (e) {
@@ -172,7 +196,15 @@ export class LiveRoomService extends RoomService {
     if (!room || !selfId || !sender || !this.session) return;
     try {
       if (env.seq <= (this.lastSeen.get(sender.id) ?? 0)) throw new Error('replayed');
-      const payload = JSON.parse(this.session.open(room.id, selfId, sender, env)) as Payload;
+      if (SecureSession.isAnnouncement(env)) {
+        const p = JSON.parse(this.session.openAnnouncement(room.id, selfId, sender, env)) as Payload;
+        this.lastSeen.set(sender.id, env.seq);
+        this.learnKey(sender, p);
+        return;
+      }
+      const senderKey = this.peerKeys.get(sender.id)?.get(env.wrap.s);
+      if (!senderKey) { this.announce([sender], true).catch(() => {}); throw new Error('unknown message key'); }
+      const payload = JSON.parse(this.session.open(room.id, selfId, sender, senderKey, env)) as Payload;
       this.lastSeen.set(sender.id, env.seq);
       if (payload.t === 'chat' && typeof payload.text === 'string') {
         this.markTyping(sender.id, false);
@@ -271,12 +303,99 @@ export class LiveRoomService extends RoomService {
     });
   }
 
-  private async transmit(payload: Payload, peers: PublicParticipant[]) {
-    const { room, selfId } = this.state;
-    if (!room || !selfId || !this.session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
-    const env = this.session.seal(room.id, selfId, peers, JSON.stringify(payload), ++this.seq, Math.round(this.now()));
-    await this.request('msg:send', env);
-    return env;
+  /* ---------- message keys: announced under identity keys, replaced regularly, then erased ---------- */
+
+  private others() { return this.state.participants.filter((p) => p.id !== this.state.selfId); }
+
+  private async announce(to: PublicParticipant[], reply: boolean) {
+    const { room, selfId } = this.state, session = this.session;
+    const peers = to.filter((p) => p.connected);
+    if (!room || !selfId || !session || !peers.length) return;
+    const epoch = session.epoch, now = Date.now();
+    peers.forEach((p) => { this.announced.set(p.id, epoch); if (reply) this.askedAt.set(p.id, now); });
+    const payload: Payload = { t: 'key', epoch, key: session.epochKey, reply };
+    try { await this.request('msg:send', session.sealAnnouncement(room.id, selfId, peers, JSON.stringify(payload), ++this.seq, Math.round(this.now()))); }
+    catch (e) { peers.forEach((p) => { if (this.announced.get(p.id) === epoch) this.announced.delete(p.id); }); throw e; }
+  }
+
+  private learnKey(sender: PublicParticipant, p: Payload) {
+    if (p.t !== 'key' || !Number.isInteger(p.epoch) || p.epoch < 1 || typeof p.key !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(p.key)) throw new Error('unexpected payload');
+    const keys = this.peerKeys.get(sender.id) ?? new Map<number, string>(), latest = Math.max(0, ...keys.keys());
+    if (p.epoch < latest || (keys.has(p.epoch) && keys.get(p.epoch) !== p.key)) throw new Error('message key went backwards');
+    keys.set(p.epoch, p.key);
+    for (const n of keys.keys()) if (n < p.epoch - 1) keys.delete(n);
+    this.peerKeys.set(sender.id, keys);
+    this.keyWaiters.forEach((wake) => wake());
+    if (!p.reply) return;
+    // Many people joining together are answered with one message instead of one each.
+    if (!this.keyReplies.size) setTimeout(() => {
+      const ids = [...this.keyReplies];
+      this.keyReplies.clear();
+      this.announce(this.others().filter((x) => ids.includes(x.id)), false).catch(() => {});
+    }, 80);
+    this.keyReplies.add(sender.id);
+  }
+
+  private rotate() {
+    const session = this.session;
+    if (!session || this.state.phase !== 'active' || this.state.connection !== 'connected') return;
+    const old = session.epoch;
+    session.rotate();
+    this.sentInEpoch = 0;
+    this.patch({ keyChanges: this.state.keyChanges + 1 });
+    const tell = () => this.announce(this.others().filter((p) => this.announced.get(p.id) !== session.epoch), false);
+    const finish = async () => {
+      while (this.session === session) {
+        // The old key is erased only once everyone was told, so no message can arrive for a key that is gone.
+        try { await tell(); break; } catch { await pause(2000); }
+      }
+      await pause(this.timing.graceMs);
+      if (this.session === session) session.retire(old);
+    };
+    void finish();
+  }
+
+  /** Makes sure both sides know each other's current key. Waits briefly, and only once in a while, for someone silent. */
+  private async exchangeKeys(peers: PublicParticipant[]) {
+    const session = this.session!, online = peers.filter((p) => p.connected);
+    const lacking = () => online.filter((p) => !this.peerKeys.has(p.id) && this.state.participants.some((x) => x.id === p.id));
+    const recently = (p: PublicParticipant) => Date.now() - (this.askedAt.get(p.id) ?? 0) < 10_000;
+    const ask = lacking().filter((p) => !recently(p));
+    if (ask.length) await this.announce(ask, true);
+    const tell = online.filter((p) => this.announced.get(p.id) !== session.epoch);
+    if (tell.length) await this.announce(tell, false);
+    const deadline = Math.max(0, ...lacking().map((p) => (this.askedAt.get(p.id) ?? 0) + KEY_WAIT_MS));
+    while (lacking().length && Date.now() < deadline && this.session === session) {
+      await new Promise<void>((ok) => {
+        const wake = () => { clearTimeout(t); this.keyWaiters.delete(wake); ok(); };
+        const t = setTimeout(wake, deadline - Date.now());
+        this.keyWaiters.add(wake);
+      });
+    }
+  }
+
+  /** One at a time, so messages leave in the order they were written. */
+  private transmit(payload: Payload, peers: PublicParticipant[]) {
+    const run = this.sending.then(async () => {
+      const session = this.session;
+      if (!session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
+      await this.exchangeKeys(peers);
+      const { room, selfId } = this.state;
+      if (!room || !selfId || this.session !== session) throw new ServiceError('NOT_A_MEMBER', 'You are not in an active room.');
+      const present = peers.filter((p) => this.state.participants.some((x) => x.id === p.id));
+      const keyed = present.flatMap((p): KeyedPeer[] => {
+        const keys = this.peerKeys.get(p.id);
+        if (!keys) return [];
+        const epoch = Math.max(...keys.keys());
+        return [{ id: p.id, publicKey: p.publicKey, epoch, epochKey: keys.get(epoch)! }];
+      });
+      const env = session.seal(room.id, selfId, keyed, JSON.stringify(payload), ++this.seq, Math.round(this.now()));
+      await this.request('msg:send', env);
+      if (++this.sentInEpoch >= this.timing.rotateAfter) this.rotate();
+      return { env, missed: present.filter((p) => p.connected && !this.peerKeys.has(p.id)) };
+    });
+    this.sending = run.catch(() => {});
+    return run;
   }
 
   private markTyping(id: string, active: boolean) {
@@ -297,6 +416,13 @@ export class LiveRoomService extends RoomService {
   private teardown(reason: Parameters<RoomService['clear']>[0]) { this.dispose(); this.clear(reason); }
   private dispose() {
     clearTimeout(this.expiryTimer);
+    clearInterval(this.rotateTimer);
+    this.peerKeys.clear();
+    this.announced.clear();
+    this.askedAt.clear();
+    this.keyReplies.clear();
+    this.keyWaiters.forEach((wake) => wake());
+    this.sentInEpoch = 0;
     this.typingTimers.forEach(clearTimeout);
     this.typingTimers.clear();
     this.lastSeen.clear();

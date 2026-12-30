@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
 import { CLOCK_SKEW_MS, MAX_NAME_LENGTH, ROLES, ROOM_ID_PATTERN, type Ack, type ErrorCode, type IncomingEnvelope, type JoinRequest, type Role, type SessionGrant } from '../shared/protocol.js';
+import type { Accounts } from './accounts.js';
 import type { Config } from './config.js';
 import { Counters, WindowLimiter } from './limits.js';
 import type { Logger } from './logger.js';
@@ -18,6 +19,7 @@ const name = z.string().trim().min(1).max(MAX_NAME_LENGTH).regex(/^[^\p{C}<>]+$/
 const role = z.enum(ROLES);
 const roomId = z.string().regex(ROOM_ID_PATTERN);
 const publicKey = b64(32);
+const epoch = z.number().int().min(0).max(1_000_000);
 
 const schemas = {
   create: z.strictObject({ name, role, publicKey, lifetimeSec: z.number().int(), maxParticipants: z.number().int().min(2) }),
@@ -29,7 +31,7 @@ const schemas = {
   send: z.strictObject({
     seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), ts: z.number().int(),
     nonce: b64(12), ct: z.string().min(24).max(60_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-    wraps: z.record(z.uuid(), z.strictObject({ n: b64(12), k: b64(48) })),
+    wraps: z.record(z.uuid(), z.strictObject({ n: b64(12), k: b64(48), s: epoch, r: epoch })),
   }),
 };
 
@@ -40,11 +42,12 @@ export function clientIp(req: http.IncomingMessage, trustProxy: boolean): string
   return trustProxy && fromLoopback && typeof real === 'string' ? real : peer;
 }
 
-export function attachRealtime(server: http.Server, config: Config, rooms: RoomManager, counters: Counters, logger: Logger): Server {
+export function attachRealtime(server: http.Server, config: Config, rooms: RoomManager, counters: Counters, logger: Logger, accounts: Accounts): Server {
   const perIp = new Map<string, number>();
   const createLimiter = new WindowLimiter(60_000);
   const joinLimiter = new WindowLimiter(60_000);
   const messageLimiter = new WindowLimiter(10_000);
+  const keyLimiter = new WindowLimiter(10_000);
   const typingLimiter = new WindowLimiter(10_000);
 
   const io = new Server(server, {
@@ -67,7 +70,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
   });
 
   const hostOf = (room: Room) => [...room.participants.values()].find((p) => p.isHost);
-  const requestsOf = (room: Room): JoinRequest[] => [...room.pending.values()].map(({ id, name, role }) => ({ id, name, role }));
+  const requestsOf = (room: Room): JoinRequest[] => [...room.pending.values()].map(({ id, name, role, accountId }) => ({ id, name, role, member: Boolean(accountId) }));
   const toHost = (room: Room, event: string, payload: unknown) => {
     const host = hostOf(room);
     if (host?.socketId) io.to(host.socketId).emit(event, payload);
@@ -101,6 +104,19 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
     io.to(room.id).emit('participant:left', { id: p.id });
     logger.log('INFO', 'participant_left', { room: room.ref, count: room.participants.size });
     if (p.isHost) for (const id of [...room.pending.keys()]) turnAway(room, id, 'NOT_ALLOWED', 'The room creator has left, so nobody can let you in.');
+  };
+
+  /** Revoking an account also removes the person from rooms they are already in. */
+  accounts.onRevoked = (accountId) => {
+    for (const room of [...rooms.all()]) {
+      for (const p of [...room.pending.values()]) if (p.accountId === accountId) turnAway(room, p.id, 'NOT_ALLOWED', 'Your team account was removed.');
+      for (const p of [...room.participants.values()]) {
+        if (p.accountId !== accountId) continue;
+        const s = p.socketId ? io.sockets.sockets.get(p.socketId) : undefined;
+        if (s) { s.data.roomId = s.data.participantId = undefined; void s.leave(room.id); s.emit('room:closed', { reason: 'access_revoked' }); }
+        drop(room, p);
+      }
+    }
   };
 
   io.on('connection', (socket: Socket) => {
@@ -148,13 +164,20 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       });
     };
 
+    /** Signed-in members always appear under their account's name and role, whatever the client sent. */
+    const identify = (p: { name: string; role: Role }) => {
+      const account = accounts.fromCookie(socket.handshake.headers.cookie);
+      if (!account && config.signInRequired) throw new Refusal('SIGN_IN_REQUIRED', 'This server is for team members. Sign in with your passkey first.');
+      return account ? { name: account.name, role: account.role, accountId: account.id } : { name: p.name, role: p.role };
+    };
+
     /** `who` is the person entering, which for an accepted request is not the socket being handled. */
-    const enter = (who: Socket, room: Room, userName: string, userRole: Role, key: string, isHost: boolean): SessionGrant => {
-      const { participant, token } = rooms.add(room, userName, userRole, key, isHost);
+    const enter = (who: Socket, room: Room, person: { name: string; role: Role; accountId?: string }, key: string, isHost: boolean): SessionGrant => {
+      const { participant, token } = rooms.add(room, person.name, person.role, key, isHost, person.accountId);
       participant.socketId = who.id;
       who.data.roomId = room.id;
       who.data.participantId = participant.id;
-      who.to(room.id).emit('participant:joined', { id: participant.id, name: userName, role: userRole, publicKey: key, isHost, connected: true });
+      who.to(room.id).emit('participant:joined', { id: participant.id, name: person.name, role: person.role, member: Boolean(person.accountId), publicKey: key, isHost, connected: true });
       void who.join(room.id);
       return { selfId: participant.id, sessionToken: token, room: toRoomInfo(room), serverNow: Date.now() };
     };
@@ -164,15 +187,17 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       if (!createLimiter.take(ip, config.limits.createPerMinutePerIp)) throw new Refusal('RATE_LIMITED', 'Too many rooms created. Wait a minute and try again.');
       if (!config.lifetimesSec.includes(p.lifetimeSec) || p.maxParticipants > config.maxCapacity) throw new Refusal('INVALID_PAYLOAD', 'That lifetime or participant limit is not allowed.');
       if (rooms.size >= config.limits.maxRooms) throw new Refusal('SERVER_BUSY', 'The server is at its room limit. Try again later.');
+      const person = identify(p);
       const room = rooms.create(p.maxParticipants, p.lifetimeSec);
       counters.roomsCreated++;
       logger.log('INFO', 'room_created', { room: room.ref });
-      return enter(socket, room, p.name, p.role, p.publicKey, true);
+      return enter(socket, room, person, p.publicKey, true);
     });
 
     on('room:join', schemas.join, (p) => {
       requireFree();
       if (!joinLimiter.take(ip, config.limits.joinPerMinutePerIp)) throw new Refusal('RATE_LIMITED', 'Too many join attempts. Wait a minute and try again.');
+      const person = identify(p);
       const room = rooms.get(p.roomId);
       if (!room) {
         counters.failedJoins++;
@@ -183,9 +208,9 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       if (!hostOf(room)) throw new Refusal('NOT_ALLOWED', 'The room creator has left, so nobody can let you in.');
       if (room.pending.size >= MAX_PENDING) throw new Refusal('SERVER_BUSY', 'Too many people are waiting for this room. Try again shortly.');
       const id = randomUUID();
-      room.pending.set(id, { id, name: p.name, role: p.role, publicKey: p.publicKey, socketId: socket.id });
+      room.pending.set(id, { id, ...person, publicKey: p.publicKey, socketId: socket.id });
       socket.data.pending = { roomId: room.id, id };
-      toHost(room, 'join:request', { id, name: p.name, role: p.role } satisfies JoinRequest);
+      toHost(room, 'join:request', { id, name: person.name, role: person.role, member: 'accountId' in person } satisfies JoinRequest);
       logger.log('INFO', 'join_requested', { room: room.ref, count: room.pending.size });
       return { waiting: true }; // the decision follows as a join:result event
     });
@@ -205,7 +230,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       if (room.participants.size >= room.maxParticipants) throw new Refusal('ROOM_FULL', 'This room is full.');
       room.pending.delete(req.id);
       who.data.pending = undefined;
-      who.emit('join:result', { ok: true, data: enter(who, room, req.name, req.role, req.publicKey, false) } satisfies Ack<SessionGrant>);
+      who.emit('join:result', { ok: true, data: enter(who, room, req, req.publicKey, false) } satisfies Ack<SessionGrant>);
       logger.log('INFO', 'participant_joined', { room: room.ref, count: room.participants.size });
       if (room.participants.size >= room.maxParticipants) for (const id of [...room.pending.keys()]) turnAway(room, id, 'ROOM_FULL', 'This room is full.');
       return {};
@@ -252,7 +277,10 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
 
     on('msg:send', schemas.send, (p) => {
       const { room, me } = membership();
-      if (!messageLimiter.take(me.id, config.limits.messagesPer10Sec)) throw new Refusal('RATE_LIMITED', 'You are sending too quickly. Wait a few seconds.');
+      // Key announcements have their own allowance, so a busy key exchange cannot block someone's messages.
+      const announcement = Object.values(p.wraps).length > 0 && Object.values(p.wraps).every((w) => w.s === 0 && w.r === 0);
+      const allowed = announcement ? keyLimiter.take(me.id, config.limits.messagesPer10Sec * 2) : messageLimiter.take(me.id, config.limits.messagesPer10Sec);
+      if (!allowed) throw new Refusal('RATE_LIMITED', 'You are sending too quickly. Wait a few seconds.');
       if (JSON.stringify(p).length > config.limits.maxEnvelopeBytes) throw new Refusal('INVALID_PAYLOAD', 'The message is too large.');
       if (p.seq <= me.lastSeq) throw new Refusal('REPLAY_REJECTED', 'Duplicate or out-of-order message rejected.');
       if (Math.abs(Date.now() - p.ts) > CLOCK_SKEW_MS) throw new Refusal('REPLAY_REJECTED', 'Message timestamp is outside the accepted window.');
@@ -265,7 +293,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
         io.to(other.socketId).emit('msg:new', out);
         delivered++;
       }
-      counters.relayedEnvelopes++;
+      if (!announcement) counters.relayedEnvelopes++;
       return { delivered };
     });
 

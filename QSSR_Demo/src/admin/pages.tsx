@@ -138,7 +138,7 @@ export function RoomsPage({ d, act }: { d: AdminSnapshot; act: Act }) {
   return (
     <Panel className="p-5">
       <RoomTable rooms={d.rooms} now={d.now} act={act} />
-      <p className="mt-4 text-sm text-dim">Room IDs are masked because a full ID is enough to ask to join. Participant names are not sent to this dashboard. Closed rooms stay listed for 10 minutes.</p>
+      <p className="mt-4 text-sm text-dim">Room IDs are masked because a full ID is enough to ask to join. The names of people in a room are not sent to this dashboard. Closed rooms stay listed for 10 minutes.</p>
     </Panel>
   );
 }
@@ -161,6 +161,7 @@ export function SecurityPage({ d, logs }: { d: AdminSnapshot; logs: LogEntry[] }
     <div className="grid gap-5 xl:grid-cols-[1fr_1.4fr]">
       <Card title="Events since start">
         <Rows rows={[['Rate-limit events', s.rateLimited], ['Invalid requests', s.invalidRequests], ['Rejected connections', s.rejectedConnections], ['Failed administrator sign-ins', s.failedAdminLogins],
+          ['Failed team sign-ins', s.failedSignIns],
           ['Failed room joins', s.failedJoins], ['Replayed messages rejected', s.replaysRejected], ['Connection errors', s.connectionErrors]]} />
       </Card>
       <Card title="Recent security events"><LogList logs={logs.filter((l) => l.level === 'SECURITY').slice(0, 15)} /></Card>
@@ -199,9 +200,10 @@ export function PrivacyPage() {
   return (
     <div className="space-y-5">
       <p className="max-w-3xl text-dim">The administrator can monitor operational metadata but cannot view plaintext message contents. The server never holds the keys, so there is no switch here that could reveal them.</p>
-      <div className="grid gap-5 xl:grid-cols-3">
-        {col('Shown on this dashboard', 'marker:text-cyan', ['Masked room references', 'Participant counts and deadlines', 'System load and connection counts', 'Security events with masked IP addresses'])}
+      <div className="grid gap-5 md:grid-cols-2">
+        {col('Shown on this dashboard', 'marker:text-cyan', ['Masked room references', 'Participant counts and deadlines', 'System load and connection counts', 'Team accounts: names and roles', 'Security events with masked IP addresses'])}
         {col('Held in server memory while a room is open', 'marker:text-demo', ['Room ID and expiry time', 'Display names', 'Public keys', 'Hashes of session tokens', 'Encrypted messages, only while being relayed'])}
+        {col('Kept on disk', 'marker:text-demo', ['Team accounts: name, role and public passkey', 'The hash of the administrator password', 'Nothing about rooms or messages'])}
         {col('Never available to the server', 'marker:text-live', ['Plaintext messages', 'Private keys', 'Derived encryption keys'])}
       </div>
       <Card title="Limits of this design">
