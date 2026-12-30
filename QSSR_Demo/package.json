@@ -16,7 +16,8 @@
     "start:nosupervisor": "node dist-server/server/index.js",
     "admin:setup": "tsx server/admin-setup.ts",
     "test": "node --import tsx --test --test-timeout=30000 tests/*.test.ts",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:e2e": "node tests/e2e.mjs",
+    "load": "tsx tests/load.ts"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^6.0.0",

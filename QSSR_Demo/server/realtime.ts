@@ -98,12 +98,29 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
     }
   };
 
+  /**
+   * Someone must always be able to accept people and order the timeline. Signed-in team members come
+   * first, then whoever has been in the room longest. Waiting requests move to the new host.
+   */
+  const handOver = (room: Room) => {
+    const present = [...room.participants.values()].filter((p) => p.socketId);
+    const next = present.find((p) => p.accountId) ?? present[0];
+    if (!next) {
+      for (const id of [...room.pending.keys()]) turnAway(room, id, 'NOT_ALLOWED', 'Nobody is left in this room to let you in.');
+      return;
+    }
+    next.isHost = true;
+    io.to(room.id).emit('room:host', { id: next.id });
+    for (const r of requestsOf(room)) toHost(room, 'join:request', r);
+    logger.log('INFO', 'host_changed', { room: room.ref });
+  };
+
   const drop = (room: Room, p: Participant) => {
     if (!room.participants.has(p.id)) return;
     rooms.remove(room, p.id);
     io.to(room.id).emit('participant:left', { id: p.id });
     logger.log('INFO', 'participant_left', { room: room.ref, count: room.participants.size });
-    if (p.isHost) for (const id of [...room.pending.keys()]) turnAway(room, id, 'NOT_ALLOWED', 'The room creator has left, so nobody can let you in.');
+    if (p.isHost) handOver(room);
   };
 
   /** Revoking an account also removes the person from rooms they are already in. */
@@ -205,7 +222,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
         throw new Refusal('INVALID_ROOM', 'No active room has this ID.');
       }
       if (room.participants.size >= room.maxParticipants) { counters.failedJoins++; throw new Refusal('ROOM_FULL', 'This room is full.'); }
-      if (!hostOf(room)) throw new Refusal('NOT_ALLOWED', 'The room creator has left, so nobody can let you in.');
+      if (!hostOf(room)) throw new Refusal('NOT_ALLOWED', 'Nobody is left in this room to let you in.');
       if (room.pending.size >= MAX_PENDING) throw new Refusal('SERVER_BUSY', 'Too many people are waiting for this room. Try again shortly.');
       const id = randomUUID();
       room.pending.set(id, { id, ...person, publicKey: p.publicKey, socketId: socket.id });
@@ -217,7 +234,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
 
     on('join:decide', schemas.decide, (p) => {
       const { room, me } = membership();
-      if (!me.isHost) throw new Refusal('NOT_ALLOWED', 'Only the room creator can let people in.');
+      if (!me.isHost) throw new Refusal('NOT_ALLOWED', 'Only the host can let people in.');
       const req = room.pending.get(p.id);
       const who = req && io.sockets.sockets.get(req.socketId);
       if (!req || !who) throw new Refusal('NOT_ALLOWED', 'That person is no longer waiting.');
@@ -251,6 +268,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
       socket.data.participantId = me.id;
       void socket.join(room.id);
       socket.to(room.id).emit('participant:presence', { id: me.id, connected: true });
+      if (!hostOf(room)) handOver(room); // everyone else had gone offline
       return { selfId: me.id, sessionToken: p.sessionToken, room: toRoomInfo(room), serverNow: Date.now(), ...(me.isHost && { requests: requestsOf(room) }) };
     });
 
@@ -264,7 +282,7 @@ export function attachRealtime(server: http.Server, config: Config, rooms: RoomM
 
     on('room:end', schemas.empty, () => {
       const { room, me } = membership();
-      if (!me.isHost) throw new Refusal('NOT_ALLOWED', 'Only the room creator can end the room.');
+      if (!me.isHost) throw new Refusal('NOT_ALLOWED', 'Only the host can end the room.');
       rooms.close(room.id, 'ended_by_host');
       return {};
     });

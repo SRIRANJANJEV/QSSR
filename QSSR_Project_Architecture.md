@@ -32,7 +32,7 @@ The UI only calls `RoomService`. `LiveRoomService` uses the server and real cryp
 ## Room lifecycle
 
 1. **Create.** The server generates an 80-bit random ID and a deadline. The creator joins at once.
-2. **Join.** Client sends name, role, room ID and a fresh public key, then waits. The server holds the request outside the room and asks the creator, who accepts or declines. Capacity check and insertion are one synchronous step at acceptance, so the limit cannot be exceeded. If the creator leaves for good, waiting and new people are refused.
+2. **Join.** Client sends name, role, room ID and a fresh public key, then waits. The server holds the request outside the room and asks the creator, who accepts or declines. Capacity check and insertion are one synchronous step at acceptance, so the limit cannot be exceeded. If the creator leaves for good, the server passes the host role to a signed-in team member, or else to whoever has been there longest.
 3. **Collaborate.** Each message is encrypted once, and its key is wrapped for each recipient. The server passes on each recipient's part and keeps nothing.
 4. **Expire.** A timer closes the room, and every access also checks the deadline. Clients count down using the server's clock.
 5. **Clear.** The room object, members and token hashes are dropped. Clients drop messages and overwrite the private key where JavaScript allows.
@@ -45,7 +45,7 @@ A lost connection can resume within 20 seconds using a random session token. Mes
 
 - **Incident name and severity** are optional. The creator's client sends them to each accepted person inside an encrypted message. The server never receives them. Names and roles are visible to the server.
 - **Timeline entries** are decisions, actions or findings that people choose to record. Chat is not recorded.
-- An author sends the entry, encrypted, to everyone. The creator's client gives it a number, a time and the hash of the previous entry, then sends the result to everyone. Each client checks the chain and compares the entry with what its author sent.
+- An author sends the entry, encrypted, to everyone. The host's client (the creator, or their successor) gives it a number, a time and the hash of the previous entry, then sends the result to everyone. Each client checks the chain and compares the entry with what its author sent.
 - Newcomers receive the timeline so far, but no earlier chat. A member who was offline asks the creator's client for what is missing.
 - Any participant can export the timeline as a JSON file. `/verify` checks a file on the device without uploading it.
 - There is no file sharing.
@@ -60,7 +60,7 @@ A lost connection can resume within 20 seconds using a random session token. Mes
 | `msg:send` | Encrypted envelope: chat, timeline entry or catch-up request. The server cannot tell which |
 | `typing` | Typing indicator |
 
-Server to client: `join:request` and `join:withdrawn` (creator only), `join:result` (the waiting person), `participant:joined`, `participant:left`, `participant:presence`, `typing`, `msg:new`, `room:closed`.
+Server to client: `join:request` and `join:withdrawn` (creator only), `join:result` (the waiting person), `participant:joined`, `participant:left`, `participant:presence`, `typing`, `msg:new`, `room:host`, `room:closed`.
 
 ## Sign-in and message keys
 
@@ -74,7 +74,7 @@ Server to client: `join:request` and `join:withdrawn` (creator only), `join:resu
 
 ## Server sizing
 
-Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryption runs on the clients, so the server mainly forwards small text messages. This makes modest hardware plausible, but **it has not been benchmarked on that machine** and no capacity is guaranteed.
+Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryption runs on the clients, so the server mainly forwards small text messages. This makes modest hardware plausible. In a load test with 20 encrypted clients and the server on one development PC, all 6,118 deliveries arrived with a median delay of 27 ms. **It has not been benchmarked on that machine** and no capacity is guaranteed.
 
 ## Status
 
@@ -86,7 +86,7 @@ Target: Intel Pentium, 4 GB RAM, 500 GB HDD, 15 to 20 people per room. Encryptio
 | Encrypted incident name, tamper-evident timeline | Implemented but not independently reviewed |
 | End-to-end encryption, safety numbers | Implemented but not independently reviewed |
 | Participants and server figures in demo mode | Simulated in demo |
-| Deployment on Linux with Nginx, HTTPS, firewall | Not verified (templates provided) |
+| Deployment on Linux with Nginx, HTTPS, firewall | Not verified (installer and automatic checks provided) |
 | Capacity on the target hardware | Not verified |
 | Team accounts with passkeys | Implemented and verified (with a virtual authenticator in Chrome) |
 | Key rotation inside a room | Implemented but not independently reviewed |

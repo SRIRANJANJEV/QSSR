@@ -118,7 +118,7 @@ test('nobody enters or receives anything before the creator accepts', async () =
   h.leave(); member.c.leave(); w.c.leave();
 });
 
-test('declined, cancelled, full, closed and creator gone', async () => {
+test('declined, cancelled, full, closed; the host role passes on when the creator leaves', async () => {
   const h = await strictHost();
   const no = await ask(h, 'No');
   await h.decide(no.id, false);
@@ -137,9 +137,16 @@ test('declined, cancelled, full, closed and creator gone', async () => {
   await until(() => h.getState().participants.length === 2);
   const late = await ask(h, 'Late');
   h.leave();
-  assert.equal(await late.result, 'NOT_ALLOWED');
-  await assert.rejects(client(s.url).join({ name: 'X', roomId: idOf(a.c) }), code('NOT_ALLOWED'));
+  await until(() => a.c.getState().requests.length === 1);
+  assert.ok(a.c.getState().participants.find((p) => p.id === a.c.getState().selfId)!.isHost);
+  await a.c.decide(late.id, true);
+  assert.equal(await late.result, 'in');
+  const roomId = idOf(a.c), last = await ask(a.c, 'Last');
+  late.c.leave();
+  await until(() => a.c.getState().participants.length === 1);
   a.c.leave();
+  assert.equal(await last.result, 'NOT_ALLOWED', 'nobody left to decide');
+  await assert.rejects(client(s.url).join({ name: 'X', roomId }), code('NOT_ALLOWED'));
   const h2 = await strictHost(), z = await ask(h2, 'Z');
   await h2.end();
   assert.equal(await z.result, 'ROOM_EXPIRED');
@@ -186,9 +193,12 @@ test('incident name and timeline reach every member encrypted, in one identical 
   assert.deepEqual(hashes(late), hashes(h));
   assert.deepEqual(texts(late), []);
   h.leave();
-  await until(() => a.getState().participants.every((p) => !p.isHost));
-  await assert.rejects(a.record('Action', 'too late'), code('NOT_RECORDED'));
-  assert.ok(verifyTimeline(a.exportTimeline()!).ok, 'members can still export');
+  await until(() => [a, b, late].every((c) => c.getState().participants.length === 3 && c.getState().participants.some((p) => p.isHost)));
+  await Promise.all([a.record('Action', 'after handover, by the new host'), b.record('Decision', 'after handover, by a member')]);
+  await until(() => [a, b, late].every((c) => c.getState().timeline.length === 5));
+  assert.equal(new Set([a, b, late].map((c) => c.fingerprint())).size, 1);
+  assert.ok([a, b, late].every((c) => c.getState().timelineAlert === null && verifyTimeline(c.exportTimeline()!).ok));
+  await assert.rejects(b.end(), code('NOT_ALLOWED'));
   a.leave();
   assert.equal(a.getState().timeline.length, 0);
   b.leave(); late.leave();

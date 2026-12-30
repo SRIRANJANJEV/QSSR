@@ -51,7 +51,8 @@ Set `SIGN_IN=required` in `.env` to refuse guests. Passkeys need `https://` or `
 | `npm run dev` | Backend and client with reload (5173, proxied to 3001 and 3002) |
 | `npm run build` | Typecheck and build client and server |
 | `npm start` | Run the built server under a small supervisor (needed for "Restart backend") |
-| `npm test` | 46 unit and integration tests, about 8 s |
+| `npm test` | 47 unit and integration tests, about 15 s |
+| `npm run load` | 20 people sending encrypted messages for 40 s; add `-- --url https://...` for a real server |
 | `npm run test:e2e` | Browser checks with Google Chrome, about 65 s; run `npm run build` first |
 
 ## Layout
@@ -69,27 +70,36 @@ src/services/crypto.ts             end-to-end encryption and key rotation
 src/services/timeline.ts           hash-chained incident timeline, export and checking
 src/features.ts                    what is implemented, simulated, planned
 src/admin/                         control center UI
-deploy/                            Nginx and systemd templates (not yet run on the target server)
+deploy/                            installer, Nginx and systemd files, installation checks
+.github/workflows/ci.yml           (repository root) runs all checks, including a full installation, on Linux
 ```
 
-## Put it on the Linux server
+## Put it on a Linux server
 
-1. Install Node.js 22.12+, Nginx and ufw. Create a user `qssr` and copy this folder to `/opt/qssr`.
-2. As that user: `mkdir data`, `npm ci`, `npm run build`, `npm run admin:setup`.
-3. In `.env` set `HOST=127.0.0.1`, `TRUST_PROXY=true` and `PUBLIC_URL=https://your-domain`.
-4. Install `deploy/qssr.service` and `deploy/nginx-qssr.conf`, and obtain a TLS certificate.
-5. Allow only SSH, 80 and 443 in ufw. Forward 80 and 443 on the router. If the provider uses CGNAT, inbound connections will not arrive; ask for a public IP address or use a small relay server.
-6. Open the control center through SSH: `ssh -L 3002:127.0.0.1:3002 user@server`, then http://localhost:3002.
+You need a Debian 12+ or Ubuntu 22.04+ server (64-bit), a domain name that points to it, and ports 80 and 443 reachable from the Internet. At home that means forwarding both ports on the router. If the provider uses CGNAT, inbound connections will not arrive: ask for a public IP address or rent a small server.
+
+```
+git clone https://github.com/SRIRANJANJEV/QSSR.git
+cd QSSR/QSSR_Demo
+sudo bash deploy/install.sh --domain rooms.example.org --email you@example.org
+```
+
+It installs Node.js, Nginx, a Let's Encrypt certificate that renews itself, the firewall rules and a service that starts with the machine. It asks you to choose the administrator login. Add `--members-only` to refuse guests.
+
+- **Control center:** on your computer run `ssh -L 3002:127.0.0.1:3002 user@rooms.example.org`, then open http://localhost:3002. It is never reachable from the Internet.
+- **Update:** `git pull`, then run the same command again. Settings and accounts stay. If the new version does not start, the previous one is put back. Updating closes open rooms.
+- **Back up:** `/opt/qssr/data` and `/opt/qssr/.env`.
+- **Load test:** `npm ci`, then `npm run load -- --url https://rooms.example.org`.
 
 ## Known limitations
 
 - Guests choose their own names. The creator must accept each person and sees who is a guest.
 - An account has one passkey. A lost device needs a new link from the administrator.
 - Signed-in sessions last 8 hours and end when the server restarts.
-- If the creator leaves for good, nobody new can join that room and no new timeline entries can be recorded. Everyone can still export.
+- If the creator leaves, the host role passes on: first to a signed-in team member, otherwise to whoever has been in the room longest.
 - The timeline is lost when the room closes unless someone exports it. It holds up to 200 entries.
 - Roles are labels that people choose. They grant no permissions.
-- 20 participants were tested functionally with clients on one development PC. The Pentium server has not been benchmarked.
-- HTTPS, Nginx, systemd and the firewall check have not been run on the target server.
+- 20 participants passed a load test on one development PC (6,118 of 6,118 deliveries, median delay 27 ms). The Pentium server has not been benchmarked.
+- The installer, HTTPS, Nginx, systemd and the firewall have not been verified yet.
 - Refreshing the page drops the private key, so you leave the room and must ask to join again. A creator who refreshes loses the creator role.
 - Rooms do not survive a server restart. This is intended.

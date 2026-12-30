@@ -44,6 +44,7 @@ test('members appear under their account name and role; guests cannot claim to b
   await a.join({ name: 'Someone Else', role: 'Incident lead', roomId: h.getState().room!.id });
   await g.join({ name: 'Ann Member', roomId: h.getState().room!.id });
   await until(() => h.getState().participants.length === 3);
+  assert.ok(h.getState().participants[0].isHost);
   assert.deepEqual(h.getState().participants.map((p) => [p.name, p.role, p.member]), [['Host', 'Incident lead', false], ['Ann Member', 'Legal', true], ['Ann Member', 'SOC analyst', false]]);
 
   await h.send('before removal');
@@ -52,6 +53,19 @@ test('members appear under their account name and role; guests cannot claim to b
   await until(() => a.getState().closeReason === 'access_revoked' && h.getState().participants.length === 2);
   assert.ok(!JSON.stringify(s.app.logger.recent()).includes('Ann Member'));
   h.leave(); g.leave();
+});
+
+test('the host role goes to a signed-in member before a guest who has been there longer', async () => {
+  const m = member(s.app.accounts, 'Cara Member');
+  const h = acceptAll(client(s.url)), g = client(s.url), a = client(s.url, m.cookie);
+  await h.create({ name: 'Host', lifetimeSec: 300, maxParticipants: 5 });
+  const roomId = h.getState().room!.id;
+  await g.join({ name: 'Early guest', roomId });
+  await a.join({ name: 'x', roomId });
+  h.leave();
+  await until(() => g.getState().participants.length === 2 && g.getState().participants.some((p) => p.isHost));
+  assert.equal(g.getState().participants.find((p) => p.isHost)!.name, 'Cara Member');
+  a.leave(); g.leave();
 });
 
 test('with SIGN_IN=required, only members can create, join or learn whether a room exists', async (t) => {

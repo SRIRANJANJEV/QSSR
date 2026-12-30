@@ -75,7 +75,7 @@ export class LiveRoomService extends RoomService {
     const { selfId, participants, timeline, incident } = this.state;
     const host = participants.find((p) => p.isHost);
     if (!selfId || !this.session || !incident) throw new ServiceError('NOT_RECORDED', 'The timeline is not ready yet. Try again in a moment.');
-    if (!host) throw new ServiceError('NOT_RECORDED', 'The room creator has left, so the timeline is closed. You can still export it.');
+    if (!host) throw new ServiceError('NOT_RECORDED', 'The host has just left. Try again in a moment.');
     if (!host.connected || this.state.connection !== 'connected') throw new ServiceError('NOT_RECORDED', 'The connection is being restored. The entry was not recorded.');
     if (timeline.length >= MAX_ENTRIES) throw new ServiceError('NOT_RECORDED', `The timeline is full (${MAX_ENTRIES} entries).`);
     const id = toHex(crypto.getRandomValues(new Uint8Array(16)));
@@ -154,6 +154,12 @@ export class LiveRoomService extends RoomService {
     socket.on('participant:joined', (p: PublicParticipant) => { this.patch({ participants: [...people(), p] }); this.system(`${p.name} (${p.role}) joined the room`); this.welcome(p.id); });
     socket.on('join:request', (r: JoinRequest) => this.patch({ requests: [...this.state.requests, r] }));
     socket.on('join:withdrawn', ({ id }: { id: string }) => this.patch({ requests: this.state.requests.filter((r) => r.id !== id) }));
+    socket.on('room:host', ({ id }: { id: string }) => {
+      this.patch({ participants: people().map((p) => ({ ...p, isHost: p.id === id })) });
+      this.system(id === this.state.selfId ? 'You are now the host: you accept people and keep the timeline' : `${nameOf(id)} is now the host`);
+      this.needSync = true;
+      this.sync();
+    });
     socket.on('participant:left', ({ id }: { id: string }) => {
       const name = nameOf(id);
       this.patch({ participants: people().filter((p) => p.id !== id), typing: this.state.typing.filter((t) => t !== id) });

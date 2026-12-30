@@ -63,11 +63,13 @@ Each entry includes the SHA-256 hash of the previous one. The last hash is the *
 |---|---|
 | Someone edits, removes or re-orders entries in an exported file | The check fails |
 | Someone changes a file and recalculates every hash | The file is consistent, but its fingerprint differs from the one people noted |
-| The creator records something other than what the author sent | Members who received the original are warned |
-| The creator refuses to record an entry | The author sees that it was not confirmed. Others are not warned |
+| The host records something other than what the author sent | Members who received the original are warned |
+| The host refuses to record an entry | The author sees that it was not confirmed. Others are not warned |
 | Nobody noted the fingerprint or kept another export | A rebuilt file cannot be told apart from the original |
 
-Times come from the creator's device, adjusted to the server's clock; they are not certified timestamps. Exporting creates a lasting copy on purpose: protect that file like any incident report. Whether this log meets a particular legal or regulatory duty has not been assessed.
+The host is the room creator, or their successor if they leave. If the new host missed entries while offline, the others are warned that their copies differ.
+
+Times come from the host's device, adjusted to the server's clock; they are not certified timestamps. Exporting creates a lasting copy on purpose: protect that file like any incident report. Whether this log meets a particular legal or regulatory duty has not been assessed.
 
 ## Controls
 

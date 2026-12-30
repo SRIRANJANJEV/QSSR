@@ -123,7 +123,7 @@ function People() {
       <ul className="min-h-0 flex-1 overflow-y-auto py-2">
         {state.participants.map((p) => {
           const self = p.id === state.selfId, verified = state.verified.includes(p.id);
-          const detail = [self && 'You', p.isHost && 'Creator', !p.connected && 'Reconnecting'].filter(Boolean).join(', ');
+          const detail = [self && 'You', p.isHost && 'Host', !p.connected && 'Reconnecting'].filter(Boolean).join(', ');
           const row = (
             <>
               <span aria-hidden className={cx('size-2 shrink-0 rounded-full', p.connected ? 'bg-live' : 'bg-demo')} />
