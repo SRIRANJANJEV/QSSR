@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, FileText, LayoutDashboard, LogOut, Menu, Network, Settings, ShieldAlert, ShieldCheck, UserCog, Users } from 'lucide-react';
+import { Activity, FileText, LayoutDashboard, LogOut, Menu, Network, Settings, ShieldAlert, ShieldCheck, UserCog, Users, X } from 'lucide-react';
 import type { AccountInfo, AdminSnapshot, LogEntry } from '../../shared/protocol.js';
 import { Field, inputClass } from '../components/form.js';
 import { Brand } from '../components/Shell.js';
@@ -33,9 +33,9 @@ function Login({ onEnter }: { onEnter: (s: AdminService) => void }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => { live.snapshot().then(() => onEnter(live), () => {}); }, [onEnter]); // resume an existing session
   return (
-    <main className="mx-auto max-w-md px-4 py-16">
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-8 sm:py-12">
       <Brand sub="Server Control Center" />
-      <h1 className="mt-10 text-3xl font-semibold">Administrator sign-in</h1>
+      <h1 className="mt-8 text-3xl font-semibold">Administrator sign-in</h1>
       <form className="mt-6 space-y-5" onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -85,25 +85,27 @@ function Dashboard({ service, onExit }: { service: AdminService; onExit: () => v
           ? <p role="alert" className="bg-danger px-4 py-1.5 text-center text-sm font-medium text-ink">The backend is not responding. Values below are the last ones received.</p>
           : <p className="border-b border-live/30 bg-live/10 px-4 py-1.5 text-center text-sm text-live">LIVE: measured on this server, refreshed every 2 seconds.</p>}
       <div className="flex flex-1 max-lg:flex-col">
-        <aside className="shrink-0 border-line bg-panel max-lg:border-b lg:w-64 lg:border-r">
-          <div className="flex items-center justify-between p-4">
+        <aside className="shrink-0 border-line bg-panel max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:border-b lg:w-64 lg:border-r">
+          <div className="max-lg:max-h-dvh max-lg:overflow-y-auto lg:sticky lg:top-0 lg:max-h-dvh lg:overflow-y-auto">
+          <div className="flex items-center justify-between px-4 py-2 lg:py-4">
             <Brand sub="Server Control Center" />
-            <button type="button" aria-expanded={menu} aria-label="Menu" onClick={() => setMenu(!menu)} className="grid size-11 place-items-center lg:hidden"><Menu className="size-5" /></button>
+            <button type="button" aria-expanded={menu} aria-label="Menu" onClick={() => setMenu(!menu)} className="grid size-11 place-items-center lg:hidden">{menu ? <X className="size-5" /> : <Menu className="size-5" />}</button>
           </div>
-          <nav aria-label="Control center" className={cx('px-2 pb-4 lg:block', !menu && 'hidden')}>
+          <nav aria-label="Control center" className={cx('gap-x-2 px-2 pb-4 sm:max-lg:grid-cols-2 lg:block', menu ? 'max-lg:grid' : 'hidden')}>
             {NAV.map(([id, label, Icon]) => (
               <a key={id} href={`#${id}`} onClick={() => setMenu(false)} aria-current={page === id ? 'page' : undefined}
-                className={cx('flex min-h-11 items-center gap-3 rounded-md px-3 text-[15px]', page === id ? 'bg-raised font-medium text-fg' : 'text-dim hover:text-fg')}>
+                className={cx('flex min-h-11 items-center gap-3 rounded-md px-3 text-[0.9375rem]', page === id ? 'bg-raised font-medium text-fg' : 'text-dim hover:text-fg')}>
                 <Icon aria-hidden className={cx('size-4.5', page === id && 'text-cyan')} />{label}
               </a>
             ))}
-            <button type="button" onClick={async () => { await service.logout().catch(() => {}); onExit(); }} className="mt-3 flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-[15px] text-dim hover:text-fg">
+            <button type="button" onClick={async () => { await service.logout().catch(() => {}); onExit(); }} className="flex min-h-11 w-full lg:mt-3 items-center gap-3 rounded-md px-3 text-[0.9375rem] text-dim hover:text-fg">
               <LogOut aria-hidden className="size-4.5" />{service.simulated ? 'Leave demo' : 'Sign out'}
             </button>
           </nav>
+          </div>
         </aside>
-        <main className="min-w-0 flex-1 p-4 sm:p-7">
-          <h1 className="mb-6 text-2xl font-semibold">{NAV.find(([id]) => id === page)![1]}</h1>
+        <main className="min-w-0 flex-1 p-4 sm:p-6 xl:p-8">
+          <h1 className="mb-4 text-2xl sm:mb-6 font-semibold">{NAV.find(([id]) => id === page)![1]}</h1>
           {!data ? <p className="text-dim">Loading server status</p>
             : page === 'overview' ? <OverviewPage d={data} logs={logs} act={setAction} />
             : page === 'rooms' ? <RoomsPage d={data} act={setAction} />

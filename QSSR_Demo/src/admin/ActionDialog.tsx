@@ -22,7 +22,7 @@ export function ActionDialog({ action, service, onClose }: { action: AdminAction
   useEffect(() => { ref.current?.showModal(); }, []);
   const [title, body, button] = TEXT[action.action];
   return (
-    <dialog ref={ref} onClose={onClose} aria-labelledby="dlg" className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-line bg-panel p-6 text-fg backdrop:bg-black/70">
+    <dialog ref={ref} onClose={onClose} aria-labelledby="dlg" className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-line bg-panel p-5 text-fg sm:p-6 backdrop:bg-black/70">
       <form onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -35,7 +35,7 @@ export function ActionDialog({ action, service, onClose }: { action: AdminAction
             <h2 id="dlg" className="text-xl font-semibold">Invitation ready</h2>
             <p className="mt-2 text-dim">This link is shown only now. It works once and expires in 24 hours.</p>
             <p data-testid="enroll-url" className="mt-4 rounded-md border border-line bg-ink p-3 font-mono text-sm break-all">{link}</p>
-            <div className="mt-6 flex justify-end gap-3"><CopyButton text={link} label="Copy link" /><Button onClick={() => ref.current?.close()}>Done</Button></div>
+            <div className="mt-6 flex flex-wrap justify-end gap-3"><CopyButton text={link} label="Copy link" /><Button onClick={() => ref.current?.close()}>Done</Button></div>
           </>
         ) : <>
         <h2 id="dlg" className="text-xl font-semibold">{title}</h2>
@@ -48,7 +48,7 @@ export function ActionDialog({ action, service, onClose }: { action: AdminAction
             : <Field label="Confirm with your administrator password"><input className={inputClass} type="password" autoComplete="current-password" required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} /></Field>}
         </div>
         {error && <div className="mt-4"><Alert>{error}</Alert></div>}
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
           <Button variant="quiet" onClick={() => ref.current?.close()}>Cancel</Button>
           <Button type="submit" variant="danger" disabled={busy}>{button}</Button>
         </div>

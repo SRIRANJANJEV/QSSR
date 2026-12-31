@@ -14,43 +14,31 @@ const FEATURES = [
   { icon: DatabaseZap, title: 'Minimal server-side retention', text: 'There is no message database. Room state is held in memory while the room is open, and message contents are never logged.' },
 ];
 
-/** Illustration of a room running down: people present inside, time draining around them. */
-function LifecycleDial() {
-  const dots = Array.from({ length: 18 }, (_, i) => {
-    const ring = i < 6 ? { r: 34, n: 6, k: i } : { r: 66, n: 12, k: i - 6 };
-    const a = (ring.k / ring.n) * Math.PI * 2 - Math.PI / 2;
-    return { x: 150 + ring.r * Math.cos(a), y: 150 + ring.r * Math.sin(a) };
-  });
-  return (
-    <figure className="mx-auto w-full max-w-sm">
-      <svg viewBox="0 0 300 300" role="img" aria-label="Illustration: 18 people in a room while its remaining time runs out">
-        <circle cx="150" cy="150" r="118" fill="#0d1829" stroke="#22334d" strokeWidth="10" />
-        <circle className="lifecycle-ring" cx="150" cy="150" r="118" fill="none" stroke="#38c6e0" strokeWidth="10" pathLength="100" strokeDasharray="100" transform="rotate(-90 150 150)" />
-        <g className="lifecycle-dots">
-          {dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r="9" fill={i === 0 ? '#38c6e0' : '#2f74e0'} />)}
-        </g>
-      </svg>
-      <figcaption className="mt-4 text-center text-sm text-dim">Eighteen people, one deadline. When the ring empties, the room is gone.</figcaption>
-    </figure>
-  );
-}
-
 export function Landing() {
   return (
-    <div className="mx-auto max-w-6xl px-4">
-      <section className="grid items-center gap-12 py-14 md:grid-cols-[1.25fr_1fr] md:py-20">
-        <div>
-          <h1 className="text-5xl leading-[1.02] font-semibold tracking-tight sm:text-6xl lg:text-7xl">QUANTUM SHIELD<span className="block text-cyan">SECURE ROOM</span></h1>
-          <p className="mt-6 max-w-lg text-xl text-dim">Temporary encrypted collaboration for sensitive teams.</p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Link to="/create" className={buttonClass('primary')}><Plus aria-hidden className="size-4" />CREATE SECURE ROOM</Link>
-            <Link to="/join" className={buttonClass('secondary')}><LogIn aria-hidden className="size-4" />JOIN SECURE ROOM</Link>
+    <>
+      <section className="relative isolate overflow-hidden side:flex side:min-h-[min(46rem,calc(100svh-6.5rem))] side:items-center">
+        <picture>
+          <source media="(min-width: 64rem), (min-width: 40rem) and (orientation: landscape)" srcSet="/hero-wide-1440.webp 1440w, /hero-wide-2880.webp 2880w" sizes="100vw" type="image/webp" />
+          <img src="/hero-tall.webp" width={1600} height={1280} fetchPriority="high" alt="A transparent shield in a secure room. Eight team members connect to it over encrypted links."
+            className="h-[min(80vw,40svh)] w-full object-cover side:absolute side:inset-0 side:-z-10 side:h-full side:object-[70%_50%]" />
+        </picture>
+        {/* Keeps the text readable and melts the picture into the page. */}
+        <div aria-hidden className="absolute inset-0 -z-10 hidden bg-[linear-gradient(90deg,var(--color-ink)_15%,transparent_58%),linear-gradient(0deg,var(--color-ink),transparent_22%)] side:block" />
+        <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-10 sm:px-6 side:py-8">
+          <div className="text-center side:text-left side:w-[46%]">
+            <h1 className="text-[clamp(1.9rem,8.4vw,4.4rem)] leading-[1.02] font-bold tracking-tight side:whitespace-nowrap side:text-[clamp(1.75rem,3.7vw,4rem)]">QUANTUM SHIELD<span className="block text-cyan">SECURE ROOM</span></h1>
+            <p className="mt-4 text-balance text-lg text-[#b9c8de] sm:text-xl side:mt-5 short:mt-2 short:text-base">Private. Encrypted. Temporary.<br />A closed room for sensitive teams.</p>
+            <div className="mt-7 grid gap-3 sm:flex sm:flex-wrap short:mt-4 justify-center side:justify-start">
+              <Link to="/create" className={buttonClass('primary')}><Plus aria-hidden className="size-4" />CREATE SECURE ROOM</Link>
+              <Link to="/join" className={buttonClass('secondary')}><LogIn aria-hidden className="size-4" />JOIN SECURE ROOM</Link>
+            </div>
           </div>
         </div>
-        <LifecycleDial />
       </section>
 
-      <section aria-labelledby="flow" className="border-t border-line py-12">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6">
+      <section aria-labelledby="flow" className="border-t border-line py-10 sm:py-14">
         <h2 id="flow" className="text-2xl font-semibold">The life of a room</h2>
         <ol className="mt-7 grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
           {STAGES.map(([title, text], i) => (
@@ -62,7 +50,7 @@ export function Landing() {
         </ol>
       </section>
 
-      <section aria-label="Features" className="grid gap-x-10 gap-y-10 border-t border-line py-12 md:grid-cols-3">
+      <section aria-label="Features" className="grid gap-x-10 gap-y-8 border-t border-line py-10 sm:py-14 md:grid-cols-3">
         {FEATURES.map(({ icon: Icon, title, text }) => (
           <div key={title}>
             <Icon aria-hidden className="size-6 text-cyan" />
@@ -76,6 +64,7 @@ export function Landing() {
         Prototype by team HELL FIRE. It has not had an independent security review, so do not use it for real incidents yet.{' '}
         <Link to="/security" className="text-cyan underline underline-offset-4">See what is implemented</Link>
       </p>
-    </div>
+      </div>
+    </>
   );
 }

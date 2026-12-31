@@ -22,8 +22,8 @@ export function JoinRoom() {
   if (state.phase === 'active' && !busy) return <Navigate to="/room" replace />;
   if (state.phase === 'waiting') {
     return (
-      <div className="mx-auto max-w-lg px-4 py-12">
-        <h1 className="text-3xl font-semibold">Waiting for the room creator</h1>
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:py-12 short:py-6">
+        <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Waiting for the room creator</h1>
         <p role="status" className="mt-3 text-dim">Your request was sent as <strong className="text-fg">{person?.name}</strong>. You enter automatically once the creator accepts it. Until then you cannot see anything in the room.</p>
         <Button variant="secondary" className="mt-8" onClick={() => service.cancelJoin()}>Stop waiting</Button>
       </div>
@@ -31,7 +31,7 @@ export function JoinRoom() {
   }
 
   return (
-    <div className="mx-auto max-w-lg px-4 py-12">
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:py-12 short:py-6">
       <h1 className="text-3xl font-semibold">Join a secure room</h1>
       <p className="mt-2 text-dim">You need the room ID or invitation link from the person who created the room. They decide whether to let you in.</p>
       <form className="mt-8 space-y-6" onSubmit={(e) => {

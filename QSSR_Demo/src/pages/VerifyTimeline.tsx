@@ -12,8 +12,8 @@ export function VerifyTimeline() {
   const code = hex(noted);
   const matches = result?.ok && code.length >= 20 && result.fingerprint.startsWith(code);
   return (
-    <div className="mx-auto max-w-3xl px-4 py-12">
-      <h1 className="text-3xl font-semibold">Check an exported timeline</h1>
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:py-12 short:py-6">
+      <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Check an exported timeline</h1>
       <p className="mt-2 text-dim">The file is read on this device only. It is not uploaded.</p>
       <div className="mt-8 grid gap-6 sm:grid-cols-2">
         <Field label="Timeline file"><input type="file" accept=".json,application/json" className={`${inputClass} py-2 text-sm`} onChange={async (e) => {

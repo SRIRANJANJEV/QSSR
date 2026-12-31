@@ -22,8 +22,8 @@ export function CreateRoom() {
   if (state.phase === 'active' && !busy) return <Navigate to="/created" replace />;
 
   return (
-    <div className="mx-auto max-w-lg px-4 py-12">
-      <h1 className="text-3xl font-semibold">Create an incident room</h1>
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:py-12 short:py-6">
+      <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Create an incident room</h1>
       <p className="mt-2 text-dim">The countdown starts as soon as the room is created and cannot be extended.</p>
       <form className="mt-8 space-y-6" onSubmit={(e) => {
         e.preventDefault();
@@ -39,6 +39,7 @@ export function CreateRoom() {
           </Field>
         </div>
         <IdentityFields value={who} onChange={setWho} />
+        <div className="grid gap-6 sm:grid-cols-2">
         <Field label="Room lifetime">
           <select className={inputClass} value={lifetimeSec} onChange={(e) => setLifetime(Number(e.target.value))}>
             {LIFETIMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -47,6 +48,7 @@ export function CreateRoom() {
         <Field label="Maximum participants" hint={`Including you. From 2 to ${MAX_ROOM_CAPACITY}.`}>
           <input className={inputClass} type="number" min={2} max={MAX_ROOM_CAPACITY} required value={max || ''} onChange={(e) => setMax(Number(e.target.value))} />
         </Field>
+        </div>
         {error && <Alert><strong>{error.title}.</strong> {error.message}</Alert>}
         <Button type="submit" disabled={busy || !person} className="w-full">{busy ? 'Creating room' : 'Create secure room'}</Button>
       </form>

@@ -14,8 +14,8 @@ export function SignIn() {
   const [error, setError] = useState('');
   if (member.account) return <Navigate to="/" replace />;
   return (
-    <div className="mx-auto max-w-lg px-4 py-12">
-      <h1 className="text-3xl font-semibold">Team member sign-in</h1>
+    <div className="mx-auto max-w-lg px-4 py-8 sm:py-12 short:py-6">
+      <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Team member sign-in</h1>
       <p className="mt-2 text-dim">Your passkey is separate from your company account. It keeps working when company passwords have been stolen.</p>
       {mode === 'demo' ? <div className="mt-6"><Alert tone="demo">Sign-in needs a real server. Demo mode has no accounts.</Alert></div>
         : !passkeysAvailable() ? <Unavailable /> : (
@@ -45,7 +45,7 @@ export function Enroll() {
   useEffect(() => { void load(); }, []);
   if (state === 'done') return <Navigate to="/" replace />;
   return (
-    <div className="mx-auto max-w-lg px-4 py-12">
+    <div className="mx-auto max-w-lg px-4 py-8 sm:py-12 short:py-6">
       <h1 className="text-3xl font-semibold">{invite ? `Welcome, ${invite.name}` : 'Team invitation'}</h1>
       {!passkeysAvailable() ? <Unavailable /> : (
         <>

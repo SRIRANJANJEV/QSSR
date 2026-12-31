@@ -12,16 +12,16 @@ export function RoomCreated() {
   const { id, expiresAt, maxParticipants } = state.room;
   const invite = `${location.origin}/join#${id}`;
   return (
-    <div className="mx-auto max-w-2xl px-4 py-12">
-      <h1 className="text-3xl font-semibold">Your room is open</h1>
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:py-12 short:py-6">
+      <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Your room is open</h1>
       <p className="mt-2 text-dim">Share the invitation through a channel you already trust. Anyone who has it can ask to join, and you accept or decline each person.</p>
       {state.incident?.title && <p className="mt-6 text-xl font-semibold wrap-anywhere">{state.incident.title}{state.incident.severity && <span className="ml-3 text-base font-normal text-dim">{state.incident.severity}</span>}</p>}
-      <Panel className="mt-6 p-6">
+      <Panel className="mt-6 p-4 sm:p-6">
         <h2 className="text-sm text-dim">Room ID</h2>
-        <p data-testid="room-id" className="mt-1 font-mono text-xl font-medium break-all text-cyan sm:text-[26px]">{id}</p>
+        <p data-testid="room-id" className="mt-1 font-mono text-[clamp(1rem,5.2vw,1.625rem)] font-medium break-all text-cyan">{id}</p>
         <h2 className="mt-5 text-sm text-dim">Invitation link</h2>
         <p className="mt-1 font-mono text-sm break-all">{invite}</p>
-        <div className="mt-6 flex flex-wrap gap-3">
+        <div className="mt-6 grid gap-3 sm:flex">
           <CopyButton text={invite} label="Copy invitation" />
           <CopyButton text={id} label="Copy room ID" />
         </div>

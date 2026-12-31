@@ -5,7 +5,7 @@ import { STATUS_TEXT, type FeatureStatus } from '../features.js';
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
 const BUTTON = {
-  primary: 'bg-cyan text-ink hover:bg-[#66d6ea] disabled:bg-raised disabled:text-dim',
+  primary: 'bg-cyan text-ink hover:bg-[#66e8ff] disabled:bg-raised disabled:text-dim',
   secondary: 'border border-line bg-panel text-fg hover:border-cyan/60 hover:bg-raised disabled:text-dim',
   danger: 'border border-danger/50 text-danger hover:bg-danger/10 disabled:opacity-50',
   quiet: 'text-dim hover:bg-raised hover:text-fg',
@@ -14,7 +14,7 @@ export function Button({ variant = 'primary', className, ...p }: ButtonHTMLAttri
   return <button type="button" {...p} className={cx(buttonClass(variant), className)} />;
 }
 export const buttonClass = (v: keyof typeof BUTTON = 'primary') =>
-  cx('inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-[15px] font-medium transition-colors', BUTTON[v]);
+  cx('inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-[0.9375rem] font-medium transition-colors', BUTTON[v]);
 
 export function Panel({ children, className }: { children: ReactNode; className?: string }) {
   return <section className={cx('rounded-lg border border-line bg-panel', className)}>{children}</section>;
@@ -22,7 +22,7 @@ export function Panel({ children, className }: { children: ReactNode; className?
 
 export function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'danger' | 'demo' }) {
   return (
-    <div role="alert" className={cx('flex items-start gap-3 rounded-md border p-3 text-[15px]', tone === 'danger' ? 'border-danger/50 bg-danger/10' : 'border-demo/40 bg-demo/10')}>
+    <div role="alert" className={cx('flex items-start gap-3 rounded-md border p-3 text-[0.9375rem]', tone === 'danger' ? 'border-danger/50 bg-danger/10' : 'border-demo/40 bg-demo/10')}>
       <AlertTriangle aria-hidden className={cx('mt-0.5 size-4 shrink-0', tone === 'danger' ? 'text-danger' : 'text-demo')} />
       <div>{children}</div>
     </div>

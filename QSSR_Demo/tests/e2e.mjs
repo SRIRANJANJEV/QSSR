@@ -330,7 +330,37 @@ async function phone() {
   ok('phone width: no sideways scrolling, participant list and menu work');
 }
 
-const results = await Promise.allSettled([demoUser(), demoAdmin(), live(), members(), phone()]);
+/** From a small phone to a large monitor: nothing runs off the screen and the room's controls stay in reach. */
+async function sizes() {
+  await Promise.all([[320, 568], [844, 390], [768, 1024], [1024, 768], [2560, 1440]].map(async ([width, height]) => {
+    const p = await page({ viewport: { width, height }, deviceScaleFactor: 1 });
+    const at = `${width}x${height}`;
+    const inside = async (loc, what) => {
+      const b = await loc.boundingBox();
+      assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width + 0.5 && b.y + b.height <= height + 0.5, `${what} is off the screen at ${at}: ${JSON.stringify(b)}`);
+    };
+    for (const path of ['/', '/join', '/security', '/verify', '/create']) { await p.goto(DEMO + path); await p.getByRole('heading', { level: 1 }).waitFor(); await noSideScroll(p, `${path} at ${at}`); }
+    await p.getByLabel(/Incident name/).fill('INC-1042 Ransomware triage in the finance department');
+    await p.getByLabel('Display name').fill('Presenter');
+    await p.getByLabel('Your role').selectOption('SOC analyst');
+    await p.getByRole('button', { name: 'Create secure room' }).click();
+    await p.getByRole('link', { name: 'Enter room' }).click();
+    await p.getByRole('button', { name: /^Accept/ }).waitFor();
+    await noSideScroll(p, `room at ${at}`);
+    for (const name of ['Leave', 'Send', /^End/, /^Accept/]) await inside(p.getByRole('button', { name }), String(name));
+    await inside(p.getByTestId('timer'), 'timer');
+    const log = await p.getByRole('log').boundingBox();
+    assert.ok(log.height >= 90, `only ${log.height}px left for messages at ${at}`);
+    await p.goto(`${DEMO}/admin.html?mode=demo`);
+    await text(p, 'Service status');
+    await noSideScroll(p, `control center at ${at}`);
+    const clipped = await p.evaluate(() => [...document.querySelectorAll('main section, main table')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5 || e.scrollWidth > e.clientWidth + 1).length);
+    assert.equal(clipped, 0, `cards cut off at ${at}`);
+  }));
+  ok('five screen sizes, 320 to 2560 px: nothing cut off, room controls in reach');
+}
+
+const results = await Promise.allSettled([demoUser(), demoAdmin(), live(), members(), phone(), sizes()]);
 await browser.close();
 await vite.close();
 if (process.platform === 'win32') spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); else server.kill('SIGTERM');

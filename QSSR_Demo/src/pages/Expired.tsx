@@ -20,7 +20,7 @@ export function Expired() {
   const [title, text] = TEXT[reason];
   const others = reason === 'left' || reason === 'session_lost' || reason === 'access_revoked';
   return (
-    <div className="mx-auto max-w-2xl px-4 py-16">
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:py-16 short:py-6">
       <TimerOff aria-hidden className="size-10 text-demo" />
       <h1 className="mt-5 text-4xl font-semibold">{title}</h1>
       <p className="mt-3 text-lg text-dim">{text}</p>

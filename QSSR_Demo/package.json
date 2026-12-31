@@ -22,6 +22,7 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^6.0.0",
     "@fontsource/ibm-plex-sans": "^6.0.0",
+    "@fontsource/outfit": "^6.0.1",
     "@noble/ciphers": "^2.5.0",
     "@noble/curves": "^2.5.2",
     "@noble/hashes": "^2.5.1",

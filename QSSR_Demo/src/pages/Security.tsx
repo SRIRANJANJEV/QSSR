@@ -15,8 +15,8 @@ export function Security() {
   const { mode } = useSession();
   const { state } = useRoom();
   return (
-    <div className="mx-auto max-w-4xl px-4 py-12">
-      <h1 className="text-3xl font-semibold">Session security</h1>
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:py-12 short:py-6">
+      <h1 className="text-[clamp(1.6rem,1.2rem+1.8vw,2.25rem)] leading-tight font-semibold">Session security</h1>
       <p className="mt-2 max-w-2xl text-dim">What protects a room today, what is only simulated, and what is still missing.</p>
       <div className="mt-6">
         {mode === 'demo'
@@ -28,7 +28,7 @@ export function Security() {
       <ul className="mt-4 divide-y divide-line border-y border-line">
         {FEATURES.map((f) => (
           <li key={f.name} className="grid gap-x-6 gap-y-1 py-3.5 md:grid-cols-[1fr_15rem]">
-            <div><h3 className="font-medium">{f.name}</h3><p className="text-[15px] text-dim">{f.plain}</p></div>
+            <div><h3 className="font-medium">{f.name}</h3><p className="text-[0.9375rem] text-dim">{f.plain}</p></div>
             <div className="md:text-right"><StatusLabel status={mode === 'live' ? f.live : f.demo} /></div>
           </li>
         ))}
