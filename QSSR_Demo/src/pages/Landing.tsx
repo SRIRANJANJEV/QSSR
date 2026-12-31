@@ -27,7 +27,7 @@ export function Landing() {
         <div aria-hidden className="absolute inset-0 -z-10 hidden bg-[linear-gradient(90deg,var(--color-ink)_15%,transparent_58%),linear-gradient(0deg,var(--color-ink),transparent_22%)] side:block" />
         <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-10 sm:px-6 side:py-8">
           <div className="text-center side:text-left side:w-[46%]">
-            <h1 className="text-[clamp(1.9rem,8.4vw,4.4rem)] leading-[1.02] font-bold tracking-tight side:whitespace-nowrap side:text-[clamp(1.75rem,3.7vw,4rem)]">QUANTUM SHIELD<span className="block text-cyan">SECURE ROOM</span></h1>
+            <h1 className="text-[clamp(1.9rem,8.4vw,4.4rem)] leading-[1.02] font-bold tracking-tight side:whitespace-nowrap side:text-[clamp(1.75rem,3.7vw,3.3rem)]">QUANTUM SHIELD<span className="block text-cyan">SECURE ROOM</span></h1>
             <p className="mt-4 text-balance text-lg text-[#b9c8de] sm:text-xl side:mt-5 short:mt-2 short:text-base">Private. Encrypted. Temporary.<br />A closed room for sensitive teams.</p>
             <div className="mt-7 grid gap-3 sm:flex sm:flex-wrap short:mt-4 justify-center side:justify-start">
               <Link to="/create" className={buttonClass('primary')}><Plus aria-hidden className="size-4" />CREATE SECURE ROOM</Link>
